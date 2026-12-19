@@ -2,7 +2,6 @@
 // runs. Each block goes as its part is ported:
 //   AMD FSR 3 (never ready)             -> src/gpu/fsr.cpp and the FidelityFX SDK's Vulkan backend
 //   texture dumps and replacements      -> src/gpu/texturedumper.cpp without WIC
-//   options rows and the F10 panel      -> src/app/menu.cpp
 //   splash, handover                    -> the SDL window
 #include <memory>
 #include <string>
@@ -36,34 +35,9 @@ Lookup Take(uint64_t, Image&) { return Lookup::None; }
 }  // namespace gpu::texturedumper
 
 
-// options rows: none, and the F10 panel never opens
+// the splash and the relaunch handover: no window held back or handed over
 namespace app {
 
-bool MenuOpen() { return false; }
-uint32_t SettingsRevision() { return 0; }
-void DrawUi() {}
-void ToggleMenu() {}
-bool Capturing() { return false; }
-void ToggleTextureReplacement() {}
-
-namespace rows {
-const Row* Page(int, size_t* count) {
-    *count = 0;
-    return nullptr;
-}
-std::string Value(const Row&) { return {}; }
-void Step(const Row&, int) {}
-void Defaults(int) {}
-std::vector<std::string> Choices(const Row&, int* current) {
-    *current = 0;
-    return {};
-}
-void Choose(const Row&, int) {}
-bool Shown(const Row&) { return false; }
-bool Enabled(const Row&) { return false; }
-}  // namespace rows
-
-// no window held back or handed over
 bool HandingOver() { return false; }
 void FinishHandover() {}
 void SplashFirstFrame() {}

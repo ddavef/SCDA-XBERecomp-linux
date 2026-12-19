@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -19,6 +20,11 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <SDL3/SDL.h>
+
+#include "platform/linux/win32_input.h"  // the key codes a capture compares
+#endif
 
 #include <imgui.h>
 
@@ -43,8 +49,13 @@ constexpr uint32_t kMsaaValues[] = {0, 2, 4, 8};
 const char* const kMsaaNames[] = {"OFF", "2X MSAA", "4X MSAA", "8X MSAA"};
 constexpr uint32_t kAoValues[] = {0, 1, 2};
 const char* const kAoNames[] = {"OFF", "SSAO", "GTAO"};
+#ifdef _WIN32
 constexpr Renderer kRendererOrder[] = {Renderer::D3D12, Renderer::D3D11, Renderer::Vulkan};
 const char* const kRendererNames[] = {"DIRECTX 12", "DIRECTX 11", "VULKAN"};
+#else
+constexpr Renderer kRendererOrder[] = {Renderer::Vulkan};  // the only one here
+const char* const kRendererNames[] = {"VULKAN"};
+#endif
 constexpr uint32_t kFmvScales[] = {0, 1};
 const char* const kFmvScaleNames[] = {"FILL", "4:3"};
 constexpr uint32_t kColourBlindModes[] = {0, 1, 2, 3};
@@ -118,6 +129,7 @@ void StepName(uint32_t& value, const char* const (&names)[N], int step, char (&t
 // the monitor's modes smallest first, so Left steps down; the primary's for empty
 std::vector<Mode> Modes(const std::string& monitor) {
     std::vector<Mode> modes;
+#ifdef _WIN32
     std::wstring device(monitor.begin(), monitor.end());
     DEVMODEW dm{};
     dm.dmSize = sizeof(dm);
@@ -127,6 +139,21 @@ std::vector<Mode> Modes(const std::string& monitor) {
         auto same = [&](const Mode& o) { return o.width == m.width && o.height == m.height; };
         if (std::none_of(modes.begin(), modes.end(), same)) modes.push_back(m);
     }
+#else
+    // SDL's full screen modes of the monitor in pixels, the desktop's among them
+    auto display = SDL_DisplayID(reinterpret_cast<uintptr_t>(MonitorHandle(monitor)));
+    int count = 0;
+    SDL_DisplayMode** list = SDL_GetFullscreenDisplayModes(display, &count);
+    for (int i = 0; i < count; i++) {
+        Mode m{uint32_t(list[i]->w * list[i]->pixel_density + 0.5f), uint32_t(list[i]->h * list[i]->pixel_density + 0.5f)};
+        auto same = [&](const Mode& o) { return o.width == m.width && o.height == m.height; };
+        if (m.width >= 640 && std::none_of(modes.begin(), modes.end(), same)) modes.push_back(m);
+    }
+    SDL_free(list);
+    Mode desk = Desktop();
+    auto same = [&](const Mode& o) { return o.width == desk.width && o.height == desk.height; };
+    if (std::none_of(modes.begin(), modes.end(), same)) modes.push_back(desk);
+#endif
     std::sort(modes.begin(), modes.end(), [](const Mode& a, const Mode& b) {
         return a.width != b.width ? a.width < b.width : a.height < b.height;
     });

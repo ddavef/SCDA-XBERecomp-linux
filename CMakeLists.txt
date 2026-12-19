@@ -156,7 +156,7 @@ if(NOT WIN32)
     # Linux: the shared sources that build here, and src/platform/linux in place of the rest. The list shrinks as the
     # port goes on; what stays in it is Windows only (Direct3D, XAudio2, the Win32 window)
     set(LINUX_LEFT_OUT
-        app/cursor app/game_code app/handover app/main app/menu app/splash app/system_info
+        app/cursor app/game_code app/handover app/main app/splash app/system_info
         audio/xaudio2
         gpu/d3d11 gpu/d3d12 gpu/fsr gpu/texturedumper)
     set(LINUX_HOST_SOURCES ${HOST_SOURCES})
