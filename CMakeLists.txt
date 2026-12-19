@@ -159,7 +159,7 @@ if(NOT WIN32)
         app/cursor app/focus_pause app/game_code app/handover app/main app/menu app/splash app/system_info
         audio/xaudio2 core/input
         gpu/backend_common gpu/d3d11 gpu/d3d12 gpu/fsr gpu/pipeline_cache gpu/render_thread gpu/spirv
-        gpu/texturedumper gpu/vulkan gpu/vulkan_api xdk/xnet)
+        gpu/texturedumper gpu/vulkan gpu/vulkan_api)
     set(LINUX_HOST_SOURCES ${HOST_SOURCES})
     list(FILTER LINUX_HOST_SOURCES EXCLUDE REGEX "/src/gpu/fsr/")
     foreach(file ${LINUX_LEFT_OUT})
@@ -243,9 +243,11 @@ function(scda_image target xbe config partitions game_dir)
         target_link_libraries(${target} PRIVATE tomlplusplus::tomlplusplus Vulkan::Headers
             $<LINK_ONLY:SDL3::SDL3-static> $<LINK_ONLY:opus> ${CMAKE_DL_LIBS} Threads::Threads)
         target_link_options(${target} PRIVATE -fuse-ld=lld)
+        # a byproduct of the link, so Ninja looks at it again afterwards and relinks the game code when it changed
         add_custom_command(TARGET ${target} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DEXE=$<TARGET_FILE:${target}> -DOUT=${overrides}
                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/overrides.cmake
+            BYPRODUCTS ${overrides}
             VERBATIM)
 
         # without a C library or crt files, as the first start build will have to: its C library calls, and the

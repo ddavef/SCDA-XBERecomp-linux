@@ -4,7 +4,6 @@
 //   input (no keys, no mouse)    -> src/core/input.cpp on SDL events
 //   options rows and F10 panel   -> src/app/menu.cpp
 //   splash, handover, focus      -> the SDL window
-//   system link and voice        -> src/xdk/xnet.cpp on BSD sockets
 #include <memory>
 #include <string>
 
@@ -163,10 +162,3 @@ void SplashFirstFrame() {}
 void WaitWhileUnfocused() {}
 
 }  // namespace app
-
-// system link and voice: no network
-namespace xnet {
-bool SendVoiceLink(uint32_t, const void*, int) { return false; }
-void SetCoopHost(bool (*)(uint32_t&, uint32_t&)) {}
-bool CoopHostValues(uint32_t&, uint32_t&) { return false; }
-}  // namespace xnet

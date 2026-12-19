@@ -8,5 +8,7 @@ namespace platform {
 void ErrorBox(const std::string& text);
 // the window's close button: the game shuts down as from WM_CLOSE on Windows
 void RequestQuit();
+// the arguments after the executable's path, space separated, as GetCommandLineW has them after it on Windows
+const std::string& CommandLine();
 
 }  // namespace platform

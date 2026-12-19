@@ -57,6 +57,8 @@ void CatchFaults() {
     sa.sa_sigaction = OnFault;
     sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
     for (int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) sigaction(sig, &sa, nullptr);
+    // a send on a connection the peer closed fails with EPIPE, as Winsock's does, instead of ending the process
+    signal(SIGPIPE, SIG_IGN);
 }
 
 // Ctrl+C and a terminating signal quit as the window's close button would. Blocked before any thread starts, so every
@@ -102,6 +104,15 @@ void RequestQuit() {
     std::lock_guard lock(g_quit_lock);
     g_quit = true;
     g_quit_cv.notify_all();
+}
+
+const std::string& CommandLine() {
+    static const std::string line = [] {
+        std::string s;
+        for (int i = 1; i < g_argc; i++) s += (i > 1 ? " " : "") + std::string(g_argv[i]);
+        return s;
+    }();
+    return line;
 }
 
 }  // namespace platform

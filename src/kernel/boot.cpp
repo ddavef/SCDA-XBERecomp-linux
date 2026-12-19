@@ -15,6 +15,10 @@
 #include <windows.h>
 #else
 #include <unistd.h>
+
+#include <cerrno>
+#include <string>
+#include <vector>
 #endif
 #include "xbe/xbe.h"
 #include "xdk/hle.h"
@@ -209,7 +213,22 @@ void Relaunch(const char* exe) {
     ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
     std::string path = std::string(self, n > 0 ? size_t(n) : 0);
     path = path.substr(0, path.find_last_of('/') + 1) + exe;
-    execl(path.c_str(), path.c_str(), nullptr);
+    // the arguments carry on as on Windows (--instance), with --relaunched and the co-op host's values
+    std::vector<std::string> args{path};
+    std::ifstream cmdline("/proc/self/cmdline", std::ios::binary);
+    bool first = true;
+    for (std::string arg; std::getline(cmdline, arg, '\0'); first = false)
+        if (!first && arg.rfind("--coop-host=", 0) != 0) args.push_back(arg);
+    if (std::find(args.begin(), args.end(), "--relaunched") == args.end()) args.push_back("--relaunched");
+    if (uint32_t rate, floor; xnet::CoopHostValues(rate, floor))
+        args.push_back("--coop-host=" + std::to_string(rate) + "," + std::to_string(floor));
+    // the new image binds the same ports (its sockets close on exec too)
+    xnet::CloseSockets();
+    std::vector<char*> argv;
+    for (std::string& a : args) argv.push_back(a.data());
+    argv.push_back(nullptr);
+    execv(path.c_str(), argv.data());
+    LOGE("relaunch: cannot start %s (%s)", path.c_str(), std::strerror(errno));
     std::_Exit(0);
 #endif
 }
