@@ -1,5 +1,5 @@
 # Splinter Cell: Double Agent - XBE Recomp
-An unofficial native PC port of the original Xbox version of Splinter Cell: Double Agent via static recompilation, built into a 64 bit Windows executable. The game's x86 code is translated to C++ ahead of time, the Xbox kernel, Direct3D and DirectSound calls are implemented on Windows, and everything is drawn with Direct3D 12 and played through XAudio2. Made with the [Xbox XBE Recomp](https://github.com/TGP482/XboxXBE-Recomp) tool, created for this game originally.
+An unofficial native PC port of the original Xbox version of Splinter Cell: Double Agent via static recompilation, built into a 64 bit Windows executable. The game's x86 code is translated to C++ ahead of time, the Xbox kernel, Direct3D and DirectSound calls are implemented on Windows, and everything is drawn with Direct3D 12 and played through XAudio2. It also runs natively on Linux, drawn with Vulkan, with SDL3 for the window, sound and input. Made with the [Xbox XBE Recomp](https://github.com/TGP482/XboxXBE-Recomp) tool, created for this game originally.
 
 > [!NOTE]
 > This project does not include any game assets. You must provide the files from your own legally acquired copy of the game to install or build.
@@ -7,13 +7,23 @@ An unofficial native PC port of the original Xbox version of Splinter Cell: Doub
 ## Installation
 The latest version of [SCDA-XBERecomp](https://github.com/TGP482/SCDA-XBERecomp/releases) can be found in the Releases page.
 
+### Windows
 - Place your game files in the `assets` folder. This can be an ISO, or the extracted data files.
 - Run `SCDA.exe`. The first start compiles the game's code for your PC, this only happens once.
-- Recomp Settings can be adjusted in the in-game options menu while the game is running, or through the Settings overlay, which is opened with <kbd>F10</kbd> by default.
+
+### Linux
+- Extract `SCDA-XBERecomp-linux.tar.xz` to a folder you can write to, such as `~/Games`. The first start keeps the compiled game code there.
+- Place your game files in the `assets` folder. This can be an ISO, or the extracted data files.
+- Run `./SCDA`. The first start compiles the game's code for your PC with the clang in the `compiler` folder, this only happens once.
+
+Recomp Settings can be adjusted in the in-game options menu while the game is running, or through the Settings overlay, which is opened with <kbd>F10</kbd> by default.
 
 <img width="1920" height="1080" alt="Recomp Settings" src="https://github.com/user-attachments/assets/d13e1fb6-ba97-4067-84e1-c2362d66d7c4"/>
 
 ## Features
+> [!NOTE]
+> On Linux the renderer is Vulkan, and HDR Output, Texture Replacement, Texture Dumping, the Boot Splash and the Custom Menu Cursor are not available yet.
+
 ### Display
 - **Monitor** - Picks the monitor the game shows on, for Fullscreen and Borderless (and where Windowed opens). Lists every connected monitor by its Windows number and desktop resolution.
 - **Display Mode** - Switch between Fullscreen, Borderless and Windowed.
@@ -175,6 +185,7 @@ As the host, you must port forward the following ports on your router so other p
 ### Minimum
 - **OS**
   - Windows 10 64-bit
+  - Linux 64-bit with glibc 2.38 or newer, such as Ubuntu 24.04, Fedora 39 or Debian 13
 - **CPU** with 2 cores and support for SSE4.2 and POPCNT
   - Intel Nehalem (Intel Core 1st Generation)
   - AMD Bulldozer (AMD FX series)
@@ -182,6 +193,7 @@ As the host, you must port forward the following ports on your router so other p
   - NVIDIA GeForce GT 630 (Kepler)
   - AMD Radeon HD 7750
   - Intel HD Graphics 510 (Skylake)
+  - On Linux, a GPU and driver with Vulkan 1.3 support
 - **Memory**
   - 4 GB
 - **Storage**
@@ -201,6 +213,7 @@ Place your extracted game data files in the `assets` folder. `default.xbe` and `
 > Building does not support the ISO format, so the files must be extracted. ISOs only work for playing.
 
 ### 3. Install Dependencies
+#### Windows
 Install [Visual Studio 2022](https://visualstudio.microsoft.com/downloads/) and select the following **Workloads** and **Individual components**:
 - Desktop development with C++
 - C++ Clang tools for Windows
@@ -209,6 +222,18 @@ Install [Visual Studio 2022](https://visualstudio.microsoft.com/downloads/) and 
 > [!TIP]
 > `build.bat` offers to install the Clang and CMake components for you if they're missing.
 
+#### Linux
+Install Clang, lld, CMake 3.25 or newer, Ninja, pkg-config, the Wayland client library and `wayland-scanner`, and the development packages SDL3 builds its X11, Wayland and audio support from, which SDL lists for each distribution in its [Linux README](https://github.com/libsdl-org/SDL/blob/main/docs/README-linux.md).
+
 ### 4. Build the Project
+#### Windows
 - Run `build.bat`. The first build recompiles the entire game and can take 30 to 90 minutes on weaker systems.
 - When it finishes, run `out\build\release\SCDA.exe`.
+
+#### Linux
+- Run the following commands. The first build recompiles the entire game, as on Windows.
+  ```
+  cmake --preset linux-release
+  cmake --build --preset linux-release
+  ```
+- When it finishes, run `out/build/linux-release/SCDA`.

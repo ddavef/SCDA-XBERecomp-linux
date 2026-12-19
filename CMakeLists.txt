@@ -53,6 +53,14 @@ if(NOT WIN32)
         GIT_TAG v1.621.0 GIT_SHALLOW TRUE SOURCE_SUBDIR none)
     FetchContent_MakeAvailable(directx_headers)
     set(DXGI_FORMAT_INCLUDE ${directx_headers_SOURCE_DIR}/include/directx)
+    # DXC as Microsoft releases it for Linux, the Windows one's release: its headers for the build, and
+    # libdxcompiler.so beside the executables for SPIR-V, which the Steam Runtime has none of (the system's is the
+    # fallback)
+    FetchContent_Declare(dxc
+        URL https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.8.2505.1/linux_dxc_2025_07_14.x86_64.tar.gz
+        URL_HASH SHA256=f2213da1fc99dc8778c8823078e16ba97c7f80f86a1d4520ab1adf4b462bc48c
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE SOURCE_SUBDIR none)
+    FetchContent_MakeAvailable(dxc)
 endif()
 
 file(GLOB RECOMP_CONFIGS CONFIGURE_DEPENDS config/*.toml)
@@ -189,6 +197,14 @@ if(NOT WIN32)
     list(APPEND LINUX_HOST_SOURCES ${WAYLAND_GEN}/xdg-activation-v1-client-protocol.h
         ${WAYLAND_GEN}/xdg-activation-v1-protocol.c)
     find_package(Threads REQUIRED)
+    # the recompiled game code, its own per build tree for a release build (release.sh)
+    set(SCDA_GENERATED_DIR ${CMAKE_CURRENT_SOURCE_DIR}/generated CACHE PATH "where xbe_recomp writes the game's C++")
+    # lld links the executables where it is installed; the Steam Runtime SDK has the default linker only
+    find_program(SCDA_LD_LLD ld.lld)
+    set(SCDA_EXE_LINKER)
+    if(SCDA_LD_LLD)
+        set(SCDA_EXE_LINKER -fuse-ld=lld)
+    endif()
     # the game code's partitions are large: fewer at once than the cores, to stay within memory
     set(SCDA_CODE_JOBS 4 CACHE STRING "game code partitions compiled at once")
     set_property(GLOBAL APPEND PROPERTY JOB_POOLS game_code=${SCDA_CODE_JOBS})
@@ -215,6 +231,12 @@ endif()
 # (src/app/game_code.cpp, which compiles with the same flags).
 function(scda_image target xbe config partitions game_dir)
     set(GEN ${CMAKE_CURRENT_SOURCE_DIR}/generated/${game_dir})
+    set(recompile_overrides)
+    if(NOT WIN32)
+        # Linux: where SCDA_GENERATED_DIR says, so a release build in its own tree leaves this one's alone
+        set(GEN ${SCDA_GENERATED_DIR}/${game_dir})
+        set(recompile_overrides ${CMAKE_CURRENT_SOURCE_DIR}/assets/${xbe} ${GEN})
+    endif()
     set(GEN_SOURCES ${GEN}/x86_func_mapping.cpp)
     math(EXPR last "${partitions} - 1")
     foreach(i RANGE ${last})
@@ -231,7 +253,7 @@ function(scda_image target xbe config partitions game_dir)
         OUTPUT ${GEN}/codegen.stamp
         BYPRODUCTS ${GEN_SOURCES} ${GEN}/x86_recomp_shared.h ${GEN}/image_symbols.h ${GEN}/exports.def
                    ${GEN}/imports.def ${import_lib}
-        COMMAND xbe_recomp config/${config}
+        COMMAND xbe_recomp config/${config} ${recompile_overrides}
         ${import_lib_command}
         COMMAND ${CMAKE_COMMAND} -E touch ${GEN}/codegen.stamp
         DEPENDS xbe_recomp ${RECOMP_CONFIGS} ${CMAKE_CURRENT_SOURCE_DIR}/assets/${xbe}
@@ -259,16 +281,17 @@ function(scda_image target xbe config partitions game_dir)
         set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON)
         target_include_directories(${target} PRIVATE src ${GEN})
         target_include_directories(${target} SYSTEM PRIVATE ${imgui_SOURCE_DIR} ${sdl3_SOURCE_DIR}/include
-            ${DXGI_FORMAT_INCLUDE} ${WAYLAND_GEN})
+            ${DXGI_FORMAT_INCLUDE} ${WAYLAND_GEN} ${dxc_SOURCE_DIR}/include)
         target_compile_options(${target} PRIVATE -fno-strict-aliasing)
         target_compile_definitions(${target} PRIVATE IMGUI_IMPL_VULKAN_NO_PROTOTYPES)
         target_link_libraries(${target} PRIVATE tomlplusplus::tomlplusplus Vulkan::Headers
             $<LINK_ONLY:SDL3::SDL3-static> $<LINK_ONLY:opus> ${CMAKE_DL_LIBS} Threads::Threads PkgConfig::WAYLAND_CLIENT)
-        target_link_options(${target} PRIVATE -fuse-ld=lld)
+        target_link_options(${target} PRIVATE ${SCDA_EXE_LINKER})
         # a byproduct of the link, so Ninja looks at it again afterwards and relinks the game code when it changed
         add_custom_command(TARGET ${target} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DEXE=$<TARGET_FILE:${target}> -DOUT=${overrides}
                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/overrides.cmake
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${dxc_SOURCE_DIR}/lib/libdxcompiler.so $<TARGET_FILE_DIR:${target}>
             BYPRODUCTS ${overrides}
             VERBATIM)
 

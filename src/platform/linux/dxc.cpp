@@ -3,6 +3,8 @@
 
 #include <dlfcn.h>
 
+#include <filesystem>
+
 #include <dxc/dxcapi.h>
 
 namespace platform {
@@ -11,8 +13,11 @@ namespace {
 
 DxcCreateInstanceProc Dxc() {
     static DxcCreateInstanceProc create = [] {
+        // a release's own beside the executable (its runtime container has none), else the system's
+        std::error_code ec;
+        std::string own = (std::filesystem::canonical("/proc/self/exe", ec).parent_path() / "libdxcompiler.so").string();
         void* m = nullptr;
-        for (const char* name : {"libdxcompiler.so", "libdxcompiler.so.3.7"})
+        for (const char* name : {own.c_str(), "libdxcompiler.so", "libdxcompiler.so.3.7"})
             if (!m) m = dlopen(name, RTLD_NOW | RTLD_LOCAL);
         return reinterpret_cast<DxcCreateInstanceProc>(m ? dlsym(m, "DxcCreateInstance") : nullptr);
     }();

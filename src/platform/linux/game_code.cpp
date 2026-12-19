@@ -4,8 +4,9 @@
 // the configs, the headers and each executable's list of overrides). The first start does this behind a progress
 // window. Finished objects are kept, so a closed window or a crash loses only the files in progress.
 //
-// Unlike the Windows release, the compiler is the system's: an update to it does not rebuild the game code, whose
-// objects meet the executable at the C level only.
+// The compiler is the release's own, LLVM's clang and ld.lld in the compiler folder, as on Windows: the Steam Linux
+// Runtime's container cannot see the system's. Without them (a build of this tree) it is the system's, whose updates
+// do not rebuild the game code: its objects meet the executable at the C level only.
 #include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
@@ -343,6 +344,9 @@ bool Translate(std::vector<Target>& targets, Processes& run) {
     return all;
 }
 
+// clang finds its lld by this path, the release's beside it or the system's
+std::string LinkerFlag() { return "--ld-path=" + g_lld.string(); }
+
 std::vector<std::string> CompileCommand(const Job& job) {
     fs::path include = CompilerDir() / "include";
     std::vector<std::string> args{g_clang.string()};
@@ -412,7 +416,7 @@ bool Link(const Target& target, Processes& run) {
     fs::path work = WorkDir(image);
     fs::path overrides = CompilerDir() / (std::string(image.exe) + ".overrides");
     std::string so = CodeSo(image).filename().string();
-    std::vector<std::string> args{g_clang.string(), "-shared", "-fuse-ld=lld", "-nostdlib",
+    std::vector<std::string> args{g_clang.string(), "-shared", "-fuse-ld=lld", LinkerFlag(), "-nostdlib",
                                   "-Wl,--dynamic-list=" + overrides.string(), "-Wl,-soname," + so, "-o",
                                   CodeSo(image).string(), (work / "x86_func_mapping.o").string()};
     for (uint32_t i = 0; i < PartitionCount(image); i++) args.push_back((work / ("x86_recomp." + std::to_string(i) + ".o")).string());
@@ -439,13 +443,17 @@ bool Build(std::vector<Target>& targets) {
 
 // what stops a build before it starts, for the player to fix; empty when nothing does
 std::string Blocker(const std::vector<Target>& targets) {
-    g_clang = FindTool("clang++");
-    g_lld = FindTool("ld.lld");
-    if (g_clang.empty() || g_lld.empty())
-        return "Preparing the game needs clang and lld, which build its code for this PC. Install them from your "
-               "distribution's packages (named clang and lld on Arch, Debian, Ubuntu and Fedora), then start the game "
-               "again.";
     std::error_code ec;
+    g_clang = CompilerDir() / "clang";
+    g_lld = CompilerDir() / "ld.lld";
+    if (access(g_clang.c_str(), X_OK) != 0 || access(g_lld.c_str(), X_OK) != 0) {
+        g_clang = FindTool("clang++");
+        g_lld = FindTool("ld.lld");
+    }
+    if (g_clang.empty() || g_lld.empty())
+        return "Preparing the game needs clang and lld, which build its code for this PC, and the compiler folder has "
+               "none. Extract the whole release again, or install them from your distribution's packages (named "
+               "clang and lld on Arch, Debian, Ubuntu and Fedora), then start the game again.";
     if (!fs::exists(CompilerDir() / "xbe_recomp", ec))
         return "The compiler folder is missing files. Extract the whole release again, then start the game.";
     for (const Target& target : targets) {

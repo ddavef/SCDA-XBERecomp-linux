@@ -92,6 +92,15 @@
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo"
             }
+        },
+        {
+            "name": "linux-steamrt4",
+            "displayName": "Linux Release in the Steam Runtime 4 SDK (release.sh)",
+            "inherits": "linux-base",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "SCDA_GENERATED_DIR": "${sourceDir}/out/build/linux-steamrt4/generated"
+            }
         }
     ],
     "buildPresets": [
@@ -118,6 +127,10 @@
         {
             "name": "linux-relwithdebinfo",
             "configurePreset": "linux-relwithdebinfo"
+        },
+        {
+            "name": "linux-steamrt4",
+            "configurePreset": "linux-steamrt4"
         }
     ]
 }
