@@ -1,5 +1,6 @@
 #include "gpu/texturedumper.h"
 
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -9,6 +10,15 @@
 #include <windows.h>
 #include <wincodec.h>
 #include <wrl/client.h>
+#else
+// Linux: SDL's PNG files, inotify for the pack folder
+#include <SDL3/SDL_error.h>
+#include <SDL3/SDL_surface.h>
+#include <sys/inotify.h>
+#include <unistd.h>
+
+#include <cctype>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -32,7 +42,9 @@
 #include "core/log.h"
 #include "gpu/shaders.h"
 
+#ifdef _WIN32
 using Microsoft::WRL::ComPtr;
+#endif
 
 namespace gpu::texturedumper {
 
@@ -46,8 +58,14 @@ constexpr uint32_t kDumpDds = 1;      // texture_dump_format
 constexpr size_t kPaletteBytes = 256 * 4;
 constexpr auto kSettle = std::chrono::milliseconds(500);  // files still being copied in
 constexpr uint32_t kWatchRetry = 120;  // presents between tries while the pack folder is missing
+#ifdef _WIN32
 constexpr DWORD kPackChanges = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME |
                                FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE;
+#else
+// the same on a folder of its own: inotify watches no deeper, each folder under the pack has one
+constexpr uint32_t kPackChanges = IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_MODIFY | IN_CLOSE_WRITE |
+                                  IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF;
+#endif
 
 using Clock = std::chrono::steady_clock;
 
@@ -65,7 +83,12 @@ struct Pack {
     fs::path pack_dir;
     fs::path dump_dir;
     std::unordered_map<uint64_t, fs::path> files;  // by the key in their names; written by Update alone
+#ifdef _WIN32
     HANDLE watch = INVALID_HANDLE_VALUE;           // changes under pack_dir
+#else
+    int watch = -1;                                // inotify's, for changes under pack_dir
+    std::unordered_map<int, fs::path> watched;     // its folders, by watch
+#endif
     uint32_t watch_tries = 0;
     std::optional<Clock::time_point> changed;      // the last change seen, not listed yet
     std::once_flag worker;
@@ -83,7 +106,9 @@ Pack g;
 // Worker
 
 void Work() {
+#ifdef _WIN32
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+#endif
     for (;;) {
         std::function<void()> job;
         {
@@ -146,6 +171,17 @@ uint32_t FullChain(uint32_t w, uint32_t h) {
 }
 
 // Names
+
+#ifndef _WIN32
+// Linux: a path's bytes against a wide ASCII extension, case ignored as on Windows (paths' c_str is char here)
+int _wcsicmp(const char* a, const wchar_t* b) {
+    for (;; a++, b++) {
+        int x = std::tolower(static_cast<unsigned char>(*a));
+        int y = *b < 128 ? std::tolower(static_cast<int>(*b)) : static_cast<int>(*b);
+        if (x != y || !x) return x - y;
+    }
+}
+#endif
 
 // the 16 hex digit part of a name such as 256x256_0123456789abcdef_DXT1, 0 without one
 uint64_t KeyInName(const std::wstring& stem) {
@@ -337,6 +373,7 @@ void WriteDds(const fs::path& path, const Image& img) {
 
 // PNG and other WIC files
 
+#ifdef _WIN32
 IWICImagingFactory* Wic() {
     static ComPtr<IWICImagingFactory> wic;  // the worker's
     if (!wic) CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic));
@@ -419,6 +456,136 @@ bool ReadPng(const fs::path& path, Image& img) {
     img.levels.push_back(std::move(top));
     return true;
 }
+#else
+// Linux: SDL's PNG reader and writer, and the BC formats unpacked here as WIC's DDS decoder does on Windows
+
+using Texels = uint8_t[16][4];  // a block's pixels, row by row, B G R A
+
+void Expand565(uint32_t c, uint8_t* bgra) {
+    uint32_t r = c >> 11;
+    uint32_t g = (c >> 5) & 63;
+    uint32_t b = c & 31;
+    bgra[0] = uint8_t(b << 3 | b >> 2);
+    bgra[1] = uint8_t(g << 2 | g >> 4);
+    bgra[2] = uint8_t(r << 3 | r >> 2);
+    bgra[3] = 255;
+}
+
+// a BC1 colour block: three colours and transparent black when the first end is not above the second, except in BC2
+// and BC3 (four), whose colours are always four
+void ColorBlock(const uint8_t* b, bool four, Texels& out) {
+    uint32_t c0 = b[0] | b[1] << 8;
+    uint32_t c1 = b[2] | b[3] << 8;
+    uint8_t ends[4][4] = {};
+    Expand565(c0, ends[0]);
+    Expand565(c1, ends[1]);
+    if (four || c0 > c1) {
+        for (int c = 0; c < 3; c++) {
+            ends[2][c] = uint8_t((2 * ends[0][c] + ends[1][c] + 1) / 3);
+            ends[3][c] = uint8_t((ends[0][c] + 2 * ends[1][c] + 1) / 3);
+        }
+        ends[2][3] = ends[3][3] = 255;
+    } else {
+        for (int c = 0; c < 3; c++) ends[2][c] = uint8_t((ends[0][c] + ends[1][c] + 1) / 2);
+        ends[2][3] = 255;
+    }
+    uint32_t index = b[4] | b[5] << 8 | b[6] << 16 | uint32_t(b[7]) << 24;
+    for (int i = 0; i < 16; i++) std::memcpy(out[i], ends[(index >> (2 * i)) & 3], 4);
+}
+
+// BC2's alpha: 4 bits a pixel
+void ExplicitAlpha(const uint8_t* b, Texels& out) {
+    for (int i = 0; i < 16; i++) {
+        uint32_t a = (b[i / 2] >> (4 * (i & 1))) & 15;
+        out[i][3] = uint8_t(a << 4 | a);
+    }
+}
+
+// BC3's alpha: two ends, eight steps between them or six with 0 and 255, 3 bits a pixel
+void InterpolatedAlpha(const uint8_t* b, Texels& out) {
+    uint32_t a[8] = {b[0], b[1]};
+    if (a[0] > a[1]) {
+        for (uint32_t i = 1; i < 7; i++) a[i + 1] = ((7 - i) * a[0] + i * a[1] + 3) / 7;
+    } else {
+        for (uint32_t i = 1; i < 5; i++) a[i + 1] = ((5 - i) * a[0] + i * a[1] + 2) / 5;
+        a[6] = 0;
+        a[7] = 255;
+    }
+    uint64_t index = 0;
+    for (int i = 0; i < 6; i++) index |= uint64_t(b[2 + i]) << (8 * i);
+    for (int i = 0; i < 16; i++) out[i][3] = uint8_t(a[(index >> (3 * i)) & 7]);
+}
+
+// level 0 as BGRA rows of width * 4 bytes; empty for a format a dump does not have
+std::vector<uint8_t> LevelZeroBgra(const Image& img) {
+    const Level& top = img.levels[0];
+    uint32_t w = img.width;
+    uint32_t h = img.height;
+    std::vector<uint8_t> px(size_t(w) * h * 4);
+    if (img.format == DXGI_FORMAT_B8G8R8A8_UNORM) {
+        for (uint32_t y = 0; y < h; y++) std::memcpy(&px[size_t(y) * w * 4], &top.px[size_t(y) * top.pitch], w * 4);
+        return px;
+    }
+    bool bc1 = img.format == DXGI_FORMAT_BC1_UNORM;
+    if (!bc1 && img.format != DXGI_FORMAT_BC2_UNORM && img.format != DXGI_FORMAT_BC3_UNORM) return {};
+    uint32_t block_bytes = bc1 ? 8 : 16;
+    for (uint32_t by = 0; by < (h + 3) / 4; by++) {
+        for (uint32_t bx = 0; bx < (w + 3) / 4; bx++) {
+            const uint8_t* b = &top.px[size_t(by) * top.pitch + size_t(bx) * block_bytes];
+            Texels texels;
+            if (bc1) {
+                ColorBlock(b, false, texels);
+            } else {
+                ColorBlock(b + 8, true, texels);
+                if (img.format == DXGI_FORMAT_BC2_UNORM) ExplicitAlpha(b, texels);
+                else InterpolatedAlpha(b, texels);
+            }
+            for (uint32_t i = 0; i < 16; i++) {
+                uint32_t x = bx * 4 + i % 4;
+                uint32_t y = by * 4 + i / 4;
+                if (x < w && y < h) std::memcpy(&px[(size_t(y) * w + x) * 4], texels[i], 4);
+            }
+        }
+    }
+    return px;
+}
+
+void WritePng(const fs::path& path, const Image& img) {
+    std::error_code ec;
+    if (fs::exists(path, ec)) return;
+    std::vector<uint8_t> px = LevelZeroBgra(img);
+    SDL_Surface* s = px.empty() ? nullptr
+                                : SDL_CreateSurfaceFrom(int(img.width), int(img.height), SDL_PIXELFORMAT_BGRA32,
+                                                        px.data(), int(img.width * 4));
+    if (!s || !SDL_SavePNG(s, Utf8(path).c_str())) {
+        LOGE("texture dump: %s not written (%s)", Utf8(path).c_str(), px.empty() ? "format" : SDL_GetError());
+    }
+    SDL_DestroySurface(s);
+}
+
+bool ReadPng(const fs::path& path, Image& img) {
+    SDL_Surface* file = SDL_LoadPNG(Utf8(path).c_str());
+    SDL_Surface* bgra = file ? SDL_ConvertSurface(file, SDL_PIXELFORMAT_BGRA32) : nullptr;
+    SDL_DestroySurface(file);
+    if (!bgra) return false;
+    uint32_t w = uint32_t(bgra->w);
+    uint32_t h = uint32_t(bgra->h);
+    bool ok = w && h && w <= kMaxSide && h <= kMaxSide;
+    if (ok) {
+        Level top{std::vector<uint8_t>(size_t(w) * h * 4), w * 4};
+        for (uint32_t y = 0; y < h; y++) {
+            std::memcpy(&top.px[size_t(y) * top.pitch], static_cast<const uint8_t*>(bgra->pixels) + size_t(y) * bgra->pitch,
+                        top.pitch);
+        }
+        img.format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        img.width = w;
+        img.height = h;
+        img.levels.push_back(std::move(top));
+    }
+    SDL_DestroySurface(bgra);
+    return ok;
+}
+#endif
 
 // Mipmaps
 
@@ -511,6 +678,7 @@ bool LatchSettings() {
 
 // the pack folder's change handle, tried again now and then while the folder is missing; once made the pack is
 // listed at once
+#ifdef _WIN32
 void EnsureWatch() {
     if (g.watch != INVALID_HANDLE_VALUE || g.watch_tries++ % kWatchRetry) return;
     g.watch = FindFirstChangeNotificationW(g.pack_dir.c_str(), TRUE, kPackChanges);
@@ -524,6 +692,73 @@ void NoteFolderChange(Clock::time_point now) {
     FindCloseChangeNotification(g.watch);  // the folder went away
     g.watch = INVALID_HANDLE_VALUE;
 }
+#else
+// a folder and every folder under it; one already watched keeps its watch
+void WatchTree(const fs::path& dir) {
+    int wd = inotify_add_watch(g.watch, dir.c_str(), kPackChanges);
+    if (wd < 0) return;
+    g.watched[wd] = dir;
+    std::error_code ec;
+    fs::recursive_directory_iterator it(dir, ec);
+    for (; !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        if (!it->is_directory(ec)) continue;
+        int sub = inotify_add_watch(g.watch, it->path().c_str(), kPackChanges);
+        if (sub >= 0) g.watched[sub] = it->path();
+    }
+}
+
+void StopWatching() {
+    close(g.watch);
+    g.watch = -1;
+    g.watched.clear();
+}
+
+void EnsureWatch() {
+    if (g.watch >= 0 || g.watch_tries++ % kWatchRetry) return;
+    g.watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (g.watch < 0) return;
+    WatchTree(g.pack_dir);
+    if (g.watched.empty()) {
+        StopWatching();  // no folder yet
+        return;
+    }
+    g.changed = Clock::time_point{};
+}
+
+// what inotify queued since the last present; a folder made or moved in is watched too
+void NoteFolderChange(Clock::time_point now) {
+    if (g.watch < 0) return;
+    alignas(inotify_event) char buf[4096];
+    bool gone = false;
+    for (;;) {
+        ssize_t n = read(g.watch, buf, sizeof(buf));
+        if (n <= 0) break;  // none left
+        for (char* p = buf; p < buf + n;) {
+            const auto* e = reinterpret_cast<const inotify_event*>(p);
+            p += sizeof(inotify_event) + e->len;
+            g.changed = now;
+            if (e->mask & IN_Q_OVERFLOW) {
+                WatchTree(g.pack_dir);  // events were lost, folders made among them
+                continue;
+            }
+            auto dir = g.watched.find(e->wd);
+            if (dir == g.watched.end()) continue;
+            bool root = dir->second == g.pack_dir;
+            if (e->mask & IN_IGNORED) {
+                gone |= root;
+                g.watched.erase(dir);
+                continue;
+            }
+            if (root && (e->mask & (IN_DELETE_SELF | IN_MOVE_SELF))) gone = true;
+            if ((e->mask & IN_ISDIR) && (e->mask & (IN_CREATE | IN_MOVED_TO)) && e->len) {
+                fs::path sub = dir->second / e->name;
+                WatchTree(sub);
+            }
+        }
+    }
+    if (gone) StopWatching();  // the folder went away
+}
+#endif
 
 // lists the pack once its folder is watched, then again once its files changed and settled; true when listed
 bool UpdatePackFiles() {

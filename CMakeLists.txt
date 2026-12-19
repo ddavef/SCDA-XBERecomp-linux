@@ -189,7 +189,7 @@ if(NOT WIN32)
     set(LINUX_LEFT_OUT
         app/cursor app/game_code app/handover app/main app/splash app/system_info
         audio/xaudio2
-        gpu/d3d11 gpu/d3d12 gpu/texturedumper)
+        gpu/d3d11 gpu/d3d12)
     set(LINUX_HOST_SOURCES ${HOST_SOURCES})
     foreach(file ${LINUX_LEFT_OUT})
         list(REMOVE_ITEM LINUX_HOST_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/${file}.cpp)
