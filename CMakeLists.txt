@@ -40,12 +40,13 @@ FetchContent_Declare(vulkan_headers GIT_REPOSITORY https://github.com/KhronosGro
     GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(zydis tomlplusplus imgui SDL3 opus vulkan_headers)
 if(WIN32)
+    # DXC as Microsoft releases it: DXIL for FSR and SPIR-V for Vulkan, which the Windows SDK's build leaves out
     FetchContent_Declare(dxc
         URL https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.8.2505.1/dxc_2025_07_14.zip
         URL_HASH SHA256=9ad895a6b039e3a8f8c22a1009f866800b840a74b50db9218d13319e215ea8a4
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
     FetchContent_MakeAvailable(dxc)
-endif()  # elsewhere the system's libdxcompiler
+endif()
 if(NOT WIN32)
     # the DXGI format enum the renderers share, from Microsoft's headers for Linux (Windows has it in its SDK):
     # downloaded only, its own project is not built
@@ -71,7 +72,7 @@ set(COMPILER_DIR ${CMAKE_BINARY_DIR}/compiler)
 get_filename_component(LLVM_BIN ${CMAKE_CXX_COMPILER} DIRECTORY)
 if(WIN32)
     set(COMPILER_TOOLS ${LLVM_BIN}/clang.exe ${LLVM_BIN}/lld-link.exe)
-endif()  # elsewhere the first start build is not ported yet: no tools beside the executable
+endif()  # Linux: a release brings LLVM's own (release.sh), a build of this tree uses the system's
 file(GLOB COMPILER_HEADERS CONFIGURE_DEPENDS src/cpu/x86_ops.h src/cpu/x86_context.h)
 file(GLOB FREESTANDING_HEADERS CONFIGURE_DEPENDS src/cpu/freestanding/*)
 add_custom_target(compiler_files ALL
@@ -184,8 +185,8 @@ set_source_files_properties(src/core/input.cpp src/core/gyro.cpp src/audio/voice
     INCLUDE_DIRECTORIES "${sdl3_SOURCE_DIR}/include;${opus_SOURCE_DIR}/include")
 
 if(NOT WIN32)
-    # Linux: the shared sources that build here, and src/platform/linux in place of the rest. The list shrinks as the
-    # port goes on; what stays in it is Windows only (Direct3D, XAudio2, the Win32 window)
+    # Linux: the shared sources, without the Windows only ones (Direct3D, XAudio2, and the Win32 window's, whose
+    # cursor, splash, relaunch handover, first start and system details src/platform/linux has its own of)
     set(LINUX_LEFT_OUT
         app/cursor app/game_code app/handover app/main app/splash app/system_info
         audio/xaudio2
@@ -315,7 +316,7 @@ function(scda_image target xbe config partitions game_dir)
             BYPRODUCTS ${overrides}
             VERBATIM)
 
-        # without a C library or crt files, as the first start build will have to: its C library calls, and the
+        # without a C library or crt files, as the first start build links it: its C library calls, and the
         # C++ runtime's its catch clauses need, bind to the libraries the executable loaded
         add_library(${target}_code SHARED ${GEN_SOURCES})
         # relinked with the executable, as a DLL is with its import library: a library without a first start's
