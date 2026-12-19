@@ -2,10 +2,13 @@
 An unofficial native PC port of the original Xbox version of Splinter Cell: Double Agent via static recompilation, built into a 64 bit Windows executable. The game's x86 code is translated to C++ ahead of time, the Xbox kernel, Direct3D and DirectSound calls are implemented on Windows, and everything is drawn with Direct3D 12 and played through XAudio2. It also runs natively on Linux, drawn with Vulkan, with SDL3 for the window, sound and input. Made with the [Xbox XBE Recomp](https://github.com/TGP482/XboxXBE-Recomp) tool, created for this game originally.
 
 > [!NOTE]
+> This is a fork of [TGP482/SCDA-XBERecomp](https://github.com/TGP482/SCDA-XBERecomp) that adds the native Linux port. Its Windows build is the original project's, unchanged.
+
+> [!NOTE]
 > This project does not include any game assets. You must provide the files from your own legally acquired copy of the game to install or build.
 
 ## Installation
-The latest version of [SCDA-XBERecomp](https://github.com/TGP482/SCDA-XBERecomp/releases) can be found in the Releases page.
+Windows releases are on the original project's [Releases page](https://github.com/TGP482/SCDA-XBERecomp/releases), and Linux releases on [this fork's](https://github.com/ddavef/SCDA-XBERecomp-linux/releases).
 
 ### Windows
 - Place your game files in the `assets` folder. This can be an ISO, or the extracted data files.
@@ -204,7 +207,7 @@ As the host, you must port forward the following ports on your router so other p
 ### 1. Clone the Repository
 Clone this repository using [Git](https://git-scm.com/).
 ```
-git clone https://github.com/TGP482/SCDA-XBERecomp.git
+git clone https://github.com/ddavef/SCDA-XBERecomp-linux.git
 ```
 
 ### 2. Add the Required Game Files

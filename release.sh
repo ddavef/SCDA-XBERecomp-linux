@@ -44,7 +44,7 @@ cmake --build --preset linux-steamrt4 --target SCDA SCDA_Versus xbe_recomp compi
 STAGE=$BUILD/release/SCDA-XBERecomp
 rm -rf "$BUILD/release"
 mkdir -p "$STAGE/assets" "$STAGE/compiler"
-cp "$BUILD/SCDA" "$BUILD/SCDA_Versus" "$BUILD/libdxcompiler.so" README.md THIRD_PARTY.txt "$STAGE/"
+cp "$BUILD/SCDA" "$BUILD/SCDA_Versus" "$BUILD/libdxcompiler.so" README.md LICENSE THIRD_PARTY.txt "$STAGE/"
 # FSR's HLSL, compiled on the player's GPU the first time it upscales
 cp -r "$BUILD/FSR" "$STAGE/"
 cp -r "$BUILD/compiler/config" "$BUILD/compiler/include" "$BUILD/compiler/xbe_recomp" "$BUILD/compiler/"*.overrides \
