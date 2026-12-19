@@ -1,5 +1,6 @@
 // Direct3D 8 (XDK 5849) entry points the title calls, implemented on the host renderer.
 // Resource creation, locking and the XG helpers stay recompiled: they only manage memory.
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -7,6 +8,9 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include "platform/linux/platform.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -253,12 +257,18 @@ HLE_STDCALL(Direct3D_CreateDevice, 6) {
         if (!g_backend->Init(w, h)) {
             LOGE("d3d: renderer init failed");
             // no owner window, as this runs on the title's thread and the window may already be fullscreen over the box
+#ifdef _WIN32
             wchar_t text[160];
             std::swprintf(text, std::size(text),
                           L"%hs could not be started. "
                           L"Make sure your graphics card supports it and its driver is up to date.",
                           app::RendererName(renderer));
             MessageBoxW(nullptr, text, L"Splinter Cell: Double Agent", MB_ICONERROR | MB_TOPMOST);
+#else
+            platform::ErrorBox(std::string(app::RendererName(renderer)) +
+                               " could not be started. Make sure your graphics card supports it and its driver is up "
+                               "to date.");
+#endif
             Shutdown(1);
         }
     }

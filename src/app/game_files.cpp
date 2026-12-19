@@ -1,5 +1,6 @@
 // The game in assets: its files, or a disc image (.iso) with this executable's xbe on it. The xbe must be the one
 // this executable was recompiled from; another release's would run its own data under this code.
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -7,6 +8,9 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include "platform/linux/platform.h"
+#endif
 
 #include <algorithm>
 #include <cwctype>
@@ -113,10 +117,15 @@ bool FindGame(GameFiles& game) {
     }
 
     if (other_name.empty()) {
+#ifdef _WIN32
         MessageBoxW(nullptr,
                     L"Put the game in the assets folder: its disc image (.iso), or the disc's files (default.xbe and "
                     L"sc4_adv.xbe with the Default, Media and adv folders beside them).",
                     kTitle, MB_ICONERROR);
+#else
+        platform::ErrorBox("Put the game in the assets folder: its disc image (.iso), or the disc's files (default.xbe "
+                           "and sc4_adv.xbe with the Default, Media and adv folders beside them).");
+#endif
         return false;
     }
     // only one release is known in NA/EU, so a mismatch is almost always a harmless dump difference

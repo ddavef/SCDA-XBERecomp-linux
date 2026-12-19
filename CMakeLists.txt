@@ -43,6 +43,14 @@ if(WIN32)
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
     FetchContent_MakeAvailable(dxc)
 endif()  # elsewhere the system's libdxcompiler
+if(NOT WIN32)
+    # the DXGI format enum the renderers share, from Microsoft's headers for Linux (Windows has it in its SDK):
+    # downloaded only, its own project is not built
+    FetchContent_Declare(directx_headers GIT_REPOSITORY https://github.com/microsoft/DirectX-Headers.git
+        GIT_TAG v1.621.0 GIT_SHALLOW TRUE SOURCE_SUBDIR none)
+    FetchContent_MakeAvailable(directx_headers)
+    set(DXGI_FORMAT_INCLUDE ${directx_headers_SOURCE_DIR}/include/directx)
+endif()
 
 file(GLOB RECOMP_CONFIGS CONFIGURE_DEPENDS config/*.toml)
 
@@ -144,6 +152,27 @@ set_source_files_properties(src/core/input.cpp src/core/gyro.cpp src/audio/voice
     PROPERTIES
     INCLUDE_DIRECTORIES "${sdl3_SOURCE_DIR}/include;${opus_SOURCE_DIR}/include")
 
+if(NOT WIN32)
+    # Linux: the shared sources that build here, and src/platform/linux in place of the rest. The list shrinks as the
+    # port goes on; what stays in it is Windows only (Direct3D, XAudio2, the Win32 window)
+    set(LINUX_LEFT_OUT
+        app/cursor app/focus_pause app/game_code app/handover app/main app/menu app/splash app/system_info
+        audio/xaudio2 core/input
+        gpu/backend_common gpu/d3d11 gpu/d3d12 gpu/fsr gpu/pipeline_cache gpu/render_thread gpu/spirv
+        gpu/texturedumper gpu/vulkan gpu/vulkan_api xdk/xnet)
+    set(LINUX_HOST_SOURCES ${HOST_SOURCES})
+    list(FILTER LINUX_HOST_SOURCES EXCLUDE REGEX "/src/gpu/fsr/")
+    foreach(file ${LINUX_LEFT_OUT})
+        list(REMOVE_ITEM LINUX_HOST_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/${file}.cpp)
+    endforeach()
+    file(GLOB LINUX_PLATFORM_SOURCES CONFIGURE_DEPENDS src/platform/linux/*.cpp)
+    list(APPEND LINUX_HOST_SOURCES ${LINUX_PLATFORM_SOURCES})
+    find_package(Threads REQUIRED)
+    # the game code's partitions are large: fewer at once than the cores, to stay within memory
+    set(SCDA_CODE_JOBS 4 CACHE STRING "game code partitions compiled at once")
+    set_property(GLOBAL APPEND PROPERTY JOB_POOLS game_code=${SCDA_CODE_JOBS})
+endif()
+
 # Generate build_info.h and track it as a dependency of version-related
 find_package(Git QUIET)
 set(BUILD_INFO ${CMAKE_CURRENT_BINARY_DIR}/build_info.h)
@@ -154,6 +183,10 @@ add_custom_target(build_info
     VERBATIM)
 set_source_files_properties(src/app/system_info.cpp src/app/version.rc PROPERTIES
     INCLUDE_DIRECTORIES ${CMAKE_CURRENT_BINARY_DIR} OBJECT_DEPENDS ${BUILD_INFO})
+if(NOT WIN32)
+    set_source_files_properties(src/platform/linux/system_info.cpp PROPERTIES
+        INCLUDE_DIRECTORIES ${CMAKE_CURRENT_BINARY_DIR} OBJECT_DEPENDS ${BUILD_INFO})
+endif()
 
 # One executable per recompiled image: the shared host and the game hooks only that image has. The image's code goes
 # to <target>.dll beside it, which the executable delay loads: built here from the image's config (partitions as that
@@ -185,9 +218,6 @@ function(scda_image target xbe config partitions game_dir)
         COMMENT "Recompiling ${xbe}"
         VERBATIM)
     add_custom_target(recompile_${target} DEPENDS ${GEN}/codegen.stamp)
-    if(NOT WIN32)
-        return()
-    endif()
     file(GLOB GAME_SOURCES CONFIGURE_DEPENDS src/${game_dir}/*.cpp)
     # the xbe's SHA-1: the executable checks the game it finds is the release it was made from
     set(xbe_file ${CMAKE_CURRENT_SOURCE_DIR}/assets/${xbe})
@@ -195,6 +225,42 @@ function(scda_image target xbe config partitions game_dir)
     file(SHA1 ${xbe_file} xbe_sha1)
     set(XBE_HASH ${CMAKE_CURRENT_BINARY_DIR}/${target}_xbe.cpp)
     file(CONFIGURE OUTPUT ${XBE_HASH} CONTENT "extern const char kImageSha1[] = \"${xbe_sha1}\";\n")
+    if(NOT WIN32)
+        # Linux: the executable exports everything it defines; the game code, <target>.so beside it, binds to that
+        # as the executable loads it, linked with the list of the functions the executable overrides
+        # (tools/overrides.cmake, written after each link of the executable)
+        set(overrides ${COMPILER_DIR}/${target}.overrides)
+        add_executable(${target} ${LINUX_HOST_SOURCES} ${GAME_SOURCES} ${XBE_HASH}
+            ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp
+            ${imgui_SOURCE_DIR}/imgui_widgets.cpp)
+        add_dependencies(${target} recompile_${target} build_info compiler_files)
+        set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON)
+        target_include_directories(${target} PRIVATE src ${GEN})
+        target_include_directories(${target} SYSTEM PRIVATE ${imgui_SOURCE_DIR} ${sdl3_SOURCE_DIR}/include
+            ${DXGI_FORMAT_INCLUDE})
+        target_compile_options(${target} PRIVATE -fno-strict-aliasing)
+        target_compile_definitions(${target} PRIVATE IMGUI_IMPL_VULKAN_NO_PROTOTYPES)
+        target_link_libraries(${target} PRIVATE tomlplusplus::tomlplusplus Vulkan::Headers
+            $<LINK_ONLY:SDL3::SDL3-static> $<LINK_ONLY:opus> ${CMAKE_DL_LIBS} Threads::Threads)
+        target_link_options(${target} PRIVATE -fuse-ld=lld)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DEXE=$<TARGET_FILE:${target}> -DOUT=${overrides}
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/overrides.cmake
+            VERBATIM)
+
+        # without a C library or crt files, as the first start build will have to: its C library calls, and the
+        # C++ runtime's its catch clauses need, bind to the libraries the executable loaded
+        add_library(${target}_code SHARED ${GEN_SOURCES})
+        set_target_properties(${target}_code PROPERTIES OUTPUT_NAME ${target} PREFIX "" SUFFIX ".so"
+            CXX_EXTENSIONS OFF LINK_DEPENDS ${overrides} JOB_POOL_COMPILE game_code)
+        add_dependencies(${target}_code recompile_${target} ${target})
+        target_include_directories(${target}_code PRIVATE src ${GEN})
+        target_include_directories(${target}_code SYSTEM PRIVATE src/cpu/freestanding)
+        target_compile_definitions(${target}_code PRIVATE X86_GAME_CODE)
+        target_compile_options(${target}_code PRIVATE -O2 -fno-strict-aliasing -nostdinc -nostdinc++ -w)
+        target_link_options(${target}_code PRIVATE -fuse-ld=lld -nostdlib -Wl,--dynamic-list=${overrides})
+        return()
+    endif()
     add_executable(${target} WIN32 ${HOST_SOURCES} ${GAME_SOURCES} ${IMGUI_SOURCES} ${XBE_HASH}
         ${CMAKE_CURRENT_SOURCE_DIR}/src/app/version.rc)
     add_dependencies(${target} recompile_${target} build_info compiler_files)

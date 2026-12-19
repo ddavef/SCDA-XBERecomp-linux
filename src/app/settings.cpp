@@ -1,4 +1,5 @@
 // scda.toml beside the exe
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -6,6 +7,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -58,6 +60,7 @@ Port ParsePort(const std::string& name, Port fallback) {
 
 std::filesystem::path File() { return ExeDir() / "scda.toml"; }
 
+#ifdef _WIN32
 // the Windows display language when the game has it, else English
 std::string SystemLanguage() {
     switch (PRIMARYLANGID(GetUserDefaultUILanguage())) {
@@ -68,6 +71,23 @@ std::string SystemLanguage() {
         default: return "int";
     }
 }
+#else
+// the locale's language for messages (LC_ALL, LC_MESSAGES, LANG: fr_FR.UTF-8) when the game has it, else English
+std::string SystemLanguage() {
+    std::string lang;
+    for (const char* var : {"LC_ALL", "LC_MESSAGES", "LANG"})
+        if (const char* v = std::getenv(var); v && *v) {
+            lang = v;
+            break;
+        }
+    lang = lang.substr(0, 2);
+    if (lang == "fr") return "fra";
+    if (lang == "de") return "deu";
+    if (lang == "it") return "ita";
+    if (lang == "es") return "esp";
+    return "int";
+}
+#endif
 
 void LoadGyro(const toml::table& t, gyro::Settings& g) {
     g.enabled = t["gyro_aiming"].value_or(g.enabled);
@@ -81,11 +101,15 @@ void LoadGyro(const toml::table& t, gyro::Settings& g) {
 
 }  // namespace
 
+#ifdef _WIN32
 // Wine and Proton run Vulkan natively and Direct3D through a translation layer
 Renderer DefaultRenderer() {
     if (GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version")) return Renderer::Vulkan;
     return gpu::D3D12Supported() ? Renderer::D3D12 : Renderer::D3D11;
 }
+#else
+Renderer DefaultRenderer() { return Renderer::Vulkan; }  // the only one here
+#endif
 
 Settings& Get() {
     static Settings s;
@@ -291,6 +315,7 @@ const std::string& BootLanguage() {
     return language;
 }
 
+#ifdef _WIN32  // elsewhere the window's platform code has them
 Mode Desktop() {
     HMONITOR mon = MonitorFromWindow(static_cast<HWND>(Window()), MONITOR_DEFAULTTOPRIMARY);
     MONITORINFOEXW mi{};
@@ -337,6 +362,7 @@ void* MonitorHandle(const std::string& device) {
     if (!device.empty()) EnumDisplayMonitors(nullptr, nullptr, match, LPARAM(&find));
     return find.found ? find.found : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
 }
+#endif
 
 Mode Output() {
     const Settings& s = Get();

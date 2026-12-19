@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstring>
 
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -11,6 +12,10 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 namespace kernel {
 
@@ -44,6 +49,7 @@ std::string Upper(std::string s) {
 
 }  // namespace
 
+#ifdef _WIN32
 Disc::~Disc() {
     if (file_) CloseHandle(file_);
 }
@@ -60,15 +66,39 @@ uint32_t Disc::ReadAt(uint64_t at, void* out, uint32_t len) const {
     if (!GetOverlappedResult(file_, &o, &got, TRUE)) return 0;
     return got;
 }
+#else
+Disc::~Disc() {
+    if (fd_ >= 0) close(fd_);
+}
+
+// pread carries its own position, so threads reading at once do not share one
+uint32_t Disc::ReadAt(uint64_t at, void* out, uint32_t len) const {
+    uint32_t got = 0;
+    while (got < len) {
+        ssize_t n = pread(fd_, static_cast<uint8_t*>(out) + got, len - got, off_t(at + got));
+        if (n <= 0) break;
+        got += uint32_t(n);
+    }
+    return got;
+}
+#endif
 
 bool Disc::Open(const std::filesystem::path& path, std::string& error) {
     path_ = path;
+#ifdef _WIN32
     file_ = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
     if (file_ == INVALID_HANDLE_VALUE) {
         file_ = nullptr;
         error = "cannot open the file";
         return false;
     }
+#else
+    fd_ = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd_ < 0) {
+        error = "cannot open the file";
+        return false;
+    }
+#endif
     for (uint64_t base : kPartitions) {
         uint8_t volume[kSector];
         if (ReadAt(base + kVolume, volume, kSector) != kSector || std::memcmp(volume, kMagic, kMagicSize) != 0 ||

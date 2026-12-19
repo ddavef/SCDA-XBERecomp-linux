@@ -1,3 +1,4 @@
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -5,6 +6,9 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -25,6 +29,7 @@
 #include <x86intrin.h>
 #endif
 
+#ifdef _WIN32
 // the C runtime functions the game code DLL calls, passed on to the DLLs that have them
 #pragma comment(linker, "/EXPORT:memcpy=vcruntime140.memcpy")
 #pragma comment(linker, "/EXPORT:memmove=vcruntime140.memmove")
@@ -42,6 +47,7 @@
 #pragma comment(linker, "/EXPORT:exp2=ucrtbase.exp2")
 #pragma comment(linker, "/EXPORT:ldexp=ucrtbase.ldexp")
 #pragma comment(linker, "/EXPORT:frexp=ucrtbase.frexp")
+#endif  // elsewhere the game code's C library and C++ runtime calls bind to the libraries the executable loaded
 
 namespace {
 
@@ -60,13 +66,22 @@ struct Export {
 };
 Export g_exports[400];
 
+#ifndef _WIN32
+X86Import* g_imports = nullptr;  // constant initialized: listed into from other files' static initializers
+#endif
+
 }  // namespace
+
+#ifndef _WIN32
+X86Import::X86Import(const char* n) : name(n), fn(nullptr), next(g_imports) { g_imports = this; }
+#endif
 
 // synthetic guest addresses for kernel functions reached through a pointer
 constexpr uint32_t kKernelThunkBase = 0xFE000000;
 
 namespace dispatch {
 
+#ifdef _WIN32
 // the game code DLL and its tables; data comes by name, as the delay loaded imports carry only functions
 bool Load(const std::filesystem::path& dll) {
     HMODULE m = LoadLibraryW(dll.c_str());
@@ -82,6 +97,39 @@ bool Load(const std::filesystem::path& dll) {
     g_entry = *entry;
     return true;
 }
+#else
+// the game code, <exe>.so, and its tables. Its undefined symbols bind to the executable's as it loads (RTLD_NOW
+// names any that are missing); then the executable's own calls into it are looked up (X86Import)
+bool Load(const std::filesystem::path& so) {
+    void* m = dlopen(so.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!m) {
+        LOGE("dispatch: %s", dlerror());
+        return false;
+    }
+    g_mappings = static_cast<const X86FuncMapping*>(dlsym(m, "X86FuncMappings"));
+    g_continuations = static_cast<const uint32_t*>(dlsym(m, "X86Continuations"));
+    auto* lo = static_cast<const uint32_t*>(dlsym(m, "X86CodeBase"));
+    auto* hi = static_cast<const uint32_t*>(dlsym(m, "X86CodeEnd"));
+    auto* entry = static_cast<const uint32_t*>(dlsym(m, "X86EntryPoint"));
+    if (!g_mappings || !g_continuations || !lo || !hi || !entry) return false;
+    size_t imports = 0;
+    for (X86Import* i = g_imports; i; i = i->next, imports++) {
+        // the executable's own definition first (an override another file calls), as a link would pick it
+        void* f = dlsym(RTLD_DEFAULT, i->name);
+        if (!f) f = dlsym(m, i->name);
+        if (!f) {
+            LOGE("dispatch: the game code has no %s", i->name);
+            return false;
+        }
+        i->fn = reinterpret_cast<decltype(i->fn)>(f);
+    }
+    LOGI("dispatch: %s loaded, %zu imports", so.filename().c_str(), imports);
+    g_lo = *lo;
+    g_hi = *hi;
+    g_entry = *entry;
+    return true;
+}
+#endif
 
 uint32_t EntryPoint() { return g_entry; }
 

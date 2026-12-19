@@ -39,6 +39,9 @@ private:
     bool ReadDir(Entry& dir, int depth);
 
     void* file_ = nullptr;
+#ifndef _WIN32
+    int fd_ = -1;  // in place of file_, a HANDLE
+#endif
     std::filesystem::path path_;
     uint64_t base_ = 0;  // the game partition
     uint64_t time_ = 0;

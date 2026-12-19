@@ -23,20 +23,46 @@ typedef double __attribute__((aligned(1), may_alias)) x86_f64u;
 
 // The recompiled code is built on the player's PC into a DLL beside the executable (app/game_code.cpp). The executable
 // exports the runtime and its overrides, which the DLL imports; a function with no override links to its body.
-#ifdef X86_GAME_CODE
+#if defined(_WIN32) && defined(X86_GAME_CODE)
 #define X86_HOST_API __declspec(dllimport)
 #define X86_HOST_EXPORT
 #define X86_WEAK_FUNC(name, impl) __pragma(comment(linker, "/alternatename:" #name "=" #impl))
 // the DLL links without a C runtime: the two symbols clang expects from one
 extern "C" __attribute__((used)) inline int _fltused = 0;
 #pragma comment(linker, "/alternatename:??_7type_info@@6B@=_fltused")  // catch clauses only compare type names
-#else
+#elif defined(_WIN32)
 #define X86_HOST_API __declspec(dllexport)
 #define X86_HOST_EXPORT __declspec(dllexport)
+#else
+// ELF: the executable exports all its symbols (ENABLE_EXPORTS), and the game code's undefined ones bind to them when
+// it is loaded. The game code links with the list of the functions the executable overrides (--dynamic-list), so its
+// calls to those go to the executable and every other call binds to the body beside it.
+#define X86_HOST_API
+#define X86_HOST_EXPORT
+#ifdef X86_GAME_CODE
+#define X86_WEAK_FUNC(name, impl) \
+    extern "C" __attribute__((weak, alias(#impl))) void name(X86Context& __restrict ctx, uint8_t* base);
+#endif
 #endif
 
 #define X86_FUNC(name) extern "C" X86_HOST_EXPORT void name(X86Context& __restrict ctx, uint8_t* base)
+#if defined(_WIN32) || defined(X86_GAME_CODE)
 #define X86_EXTERN_FUNC(name) extern "C" void name(X86Context& __restrict ctx, uint8_t* base)
+#else
+// The executable's calls into the game code, which it loads at run time with nothing to link against: each is looked
+// up by name once the game code is loaded (dispatch.cpp), the executable's own definition first, as a link would
+// pick it. Called like the function, or passed where one is taken.
+struct X86Import {
+    explicit X86Import(const char* name);
+    const char* name;
+    void (*fn)(X86Context& __restrict ctx, uint8_t* base);
+    X86Import* next;
+    void operator()(X86Context& ctx, uint8_t* base) const { fn(ctx, base); }
+    operator decltype(fn)() const { return fn; }
+};
+#define X86_EXTERN_FUNC(name) X86_IMPORT_(name)  // expands GUEST_ORIG(...) before it is named
+#define X86_IMPORT_(name) [[maybe_unused]] static X86Import name { #name }
+#endif
 
 #define X86_PUSH32(v)            \
     do {                         \
