@@ -3,12 +3,17 @@
 // SDL_RunOnMainThread, as they come through the window's message queue on Windows.
 #include <pthread.h>
 #include <signal.h>
+#include <sys/prctl.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <string_view>
 #include <thread>
 
@@ -37,6 +42,45 @@ bool HasArg(std::string_view arg) {
     for (int i = 1; i < g_argc; i++)
         if (arg == g_argv[i]) return true;
     return false;
+}
+
+// The process a terminal or launcher started stays until the game quits, however many times it relaunches: a relaunch
+// starts the next instance beside the current one and the current one goes (kernel::Relaunch), so this process forks
+// the game and, as child subreaper, takes each next instance as its own child. It exits with the last one's code.
+// Ctrl+C reaches the game through the terminal's process group; a SIGTERM or SIGHUP sent to this process alone (a
+// launcher's stop) is passed on to the instance running.
+volatile sig_atomic_t g_forward = 0;
+
+void Forward(int sig) {
+    std::FILE* f = std::fopen(("/proc/self/task/" + std::to_string(getpid()) + "/children").c_str(), "r");
+    if (!f) return;
+    for (int pid; std::fscanf(f, "%d", &pid) == 1;) kill(pid, sig);
+    std::fclose(f);
+}
+
+// the game's exit code once it has quit, or -1 in the forked game, which carries on
+int Supervise() {
+    prctl(PR_SET_CHILD_SUBREAPER, 1);
+    pid_t game = fork();
+    if (game < 0) return -1;  // no supervisor then: the game runs in this process
+    if (game == 0) return -1;
+    struct sigaction sa{};
+    sa.sa_handler = [](int sig) { g_forward = sig; };  // no SA_RESTART: waitpid returns to pass it on
+    sigaction(SIGTERM, &sa, nullptr);
+    sigaction(SIGHUP, &sa, nullptr);
+    signal(SIGINT, SIG_IGN);
+    int code = 0;
+    for (;;) {
+        int status = 0;
+        pid_t done = waitpid(-1, &status, 0);
+        if (done > 0) code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+        else if (errno == ECHILD) break;
+        if (int sig = g_forward) {
+            g_forward = 0;
+            Forward(sig);
+        }
+    }
+    return code;
 }
 
 // a fault on a guest thread: its registers and return addresses go to the log, as the crash dump filter does on
@@ -225,6 +269,9 @@ void Pace() {
 int main(int argc, char** argv) {
     g_argc = argc;
     g_argv = argv;
+    // before any thread: a relaunched instance is the supervisor's already
+    if (!HasArg("--relaunched"))
+        if (int code = Supervise(); code >= 0) return code;
     CatchFaults();
     WatchQuitSignals();
     // one log a session: a relaunch (front end to mission, story to versus) carries on its predecessor's
