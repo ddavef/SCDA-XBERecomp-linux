@@ -14,11 +14,16 @@
 #endif
 #include <windows.h>
 #else
+#include <fcntl.h>
+#include <poll.h>
+#include <spawn.h>
 #include <unistd.h>
 
 #include <cerrno>
 #include <string>
 #include <vector>
+
+#include "platform/linux/platform.h"
 #endif
 #include "xbe/xbe.h"
 #include "xdk/hle.h"
@@ -218,17 +223,33 @@ void Relaunch(const char* exe) {
     std::ifstream cmdline("/proc/self/cmdline", std::ios::binary);
     bool first = true;
     for (std::string arg; std::getline(cmdline, arg, '\0'); first = false)
-        if (!first && arg.rfind("--coop-host=", 0) != 0) args.push_back(arg);
+        if (!first && arg.rfind("--coop-host=", 0) != 0 && arg.rfind("--handover=", 0) != 0) args.push_back(arg);
     if (std::find(args.begin(), args.end(), "--relaunched") == args.end()) args.push_back("--relaunched");
     if (uint32_t rate, floor; xnet::CoopHostValues(rate, floor))
         args.push_back("--coop-host=" + std::to_string(rate) + "," + std::to_string(floor));
-    // the new image binds the same ports (its sockets close on exec too)
+    // This window stays up until the new instance shows its first frames, as on Windows: it writes to the pipe then
+    // (app::FinishHandover), and its end closes if it exits first. The compositor's activation token lets its window
+    // take the keyboard from this one.
+    int ready[2] = {-1, -1};
+    if (pipe(ready) == 0) {
+        fcntl(ready[0], F_SETFD, FD_CLOEXEC);
+        args.push_back("--handover=" + std::to_string(ready[1]));
+    }
+    if (std::string token = platform::ActivationToken(); !token.empty()) setenv("XDG_ACTIVATION_TOKEN", token.c_str(), 1);
+    // its ports must be free for the new one (co-op binds them again)
     xnet::CloseSockets();
     std::vector<char*> argv;
     for (std::string& a : args) argv.push_back(a.data());
     argv.push_back(nullptr);
-    execv(path.c_str(), argv.data());
-    LOGE("relaunch: cannot start %s (%s)", path.c_str(), std::strerror(errno));
+    pid_t pid = 0;
+    if (posix_spawn(&pid, path.c_str(), nullptr, nullptr, argv.data(), environ) == 0) {
+        g_relaunching = true;
+        if (ready[1] >= 0) close(ready[1]);
+        pollfd p{ready[0], POLLIN, 0};
+        if (ready[0] >= 0) poll(&p, 1, 15000);
+    } else {
+        LOGE("relaunch: cannot start %s (%s)", path.c_str(), std::strerror(errno));
+    }
     std::_Exit(0);
 #endif
 }

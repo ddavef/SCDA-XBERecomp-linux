@@ -251,6 +251,8 @@ int main(int argc, char** argv) {
         platform::ErrorBox(std::string("The game window could not be opened: ") + SDL_GetError());
         return 1;
     }
+    // relaunched: the previous instance's window stays up under this one until its first frames (handover.cpp)
+    app::StartHandover();
     ApplyNow();
     SDL_ShowWindow(g_window);
     SDL_RaiseWindow(g_window);  // asks the compositor for the keyboard (Wayland's xdg-activation)

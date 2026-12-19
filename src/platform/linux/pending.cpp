@@ -2,7 +2,7 @@
 // runs. Each block goes as its part is ported:
 //   AMD FSR 3 (never ready)             -> src/gpu/fsr.cpp and the FidelityFX SDK's Vulkan backend
 //   texture dumps and replacements      -> src/gpu/texturedumper.cpp without WIC
-//   splash, handover                    -> the SDL window
+//   the boot splash                     -> src/app/splash.cpp on an SDL window
 #include <memory>
 #include <string>
 
@@ -35,11 +35,9 @@ Lookup Take(uint64_t, Image&) { return Lookup::None; }
 }  // namespace gpu::texturedumper
 
 
-// the splash and the relaunch handover: no window held back or handed over
+// the boot splash: none, the window opens at once
 namespace app {
 
-bool HandingOver() { return false; }
-void FinishHandover() {}
 void SplashFirstFrame() {}
 
 }  // namespace app

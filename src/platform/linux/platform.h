@@ -15,6 +15,9 @@ void RequestQuit();
 const std::string& CommandLine();
 // fn on the main thread, which owns the window, returning once it has run there
 void OnMainThread(std::function<void()> fn);
+// the compositor's token for the next instance's window to take the keyboard from this one (Wayland's
+// xdg-activation), empty without one; any thread (handover.cpp)
+std::string ActivationToken();
 // main thread (input_events.cpp): the keyboard layout and text input once the window is up, then each SDL event
 void StartInput();
 void HandleInputEvent(const SDL_Event& e);

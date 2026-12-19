@@ -169,6 +169,22 @@ if(NOT WIN32)
     # ImGui's SDL3 backend predates SDL 3.2's names (SDL_TRUE); SDL maps them for it alone
     set_source_files_properties(${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp PROPERTIES
         COMPILE_DEFINITIONS SDL_ENABLE_OLD_NAMES)
+    # the compositor's activation tokens for the relaunch handover (src/platform/linux/handover.cpp): the protocol
+    # SDL's source carries, made into client code, and libwayland-client
+    find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
+    set(WAYLAND_GEN ${CMAKE_BINARY_DIR}/wayland)
+    set(XDG_ACTIVATION_XML ${sdl3_SOURCE_DIR}/wayland-protocols/xdg-activation-v1.xml)
+    add_custom_command(
+        OUTPUT ${WAYLAND_GEN}/xdg-activation-v1-client-protocol.h ${WAYLAND_GEN}/xdg-activation-v1-protocol.c
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${WAYLAND_GEN}
+        COMMAND ${WAYLAND_SCANNER} client-header ${XDG_ACTIVATION_XML} ${WAYLAND_GEN}/xdg-activation-v1-client-protocol.h
+        COMMAND ${WAYLAND_SCANNER} private-code ${XDG_ACTIVATION_XML} ${WAYLAND_GEN}/xdg-activation-v1-protocol.c
+        DEPENDS ${XDG_ACTIVATION_XML}
+        VERBATIM)
+    list(APPEND LINUX_HOST_SOURCES ${WAYLAND_GEN}/xdg-activation-v1-client-protocol.h
+        ${WAYLAND_GEN}/xdg-activation-v1-protocol.c)
     find_package(Threads REQUIRED)
     # the game code's partitions are large: fewer at once than the cores, to stay within memory
     set(SCDA_CODE_JOBS 4 CACHE STRING "game code partitions compiled at once")
@@ -240,11 +256,11 @@ function(scda_image target xbe config partitions game_dir)
         set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON)
         target_include_directories(${target} PRIVATE src ${GEN})
         target_include_directories(${target} SYSTEM PRIVATE ${imgui_SOURCE_DIR} ${sdl3_SOURCE_DIR}/include
-            ${DXGI_FORMAT_INCLUDE})
+            ${DXGI_FORMAT_INCLUDE} ${WAYLAND_GEN})
         target_compile_options(${target} PRIVATE -fno-strict-aliasing)
         target_compile_definitions(${target} PRIVATE IMGUI_IMPL_VULKAN_NO_PROTOTYPES)
         target_link_libraries(${target} PRIVATE tomlplusplus::tomlplusplus Vulkan::Headers
-            $<LINK_ONLY:SDL3::SDL3-static> $<LINK_ONLY:opus> ${CMAKE_DL_LIBS} Threads::Threads)
+            $<LINK_ONLY:SDL3::SDL3-static> $<LINK_ONLY:opus> ${CMAKE_DL_LIBS} Threads::Threads PkgConfig::WAYLAND_CLIENT)
         target_link_options(${target} PRIVATE -fuse-ld=lld)
         # a byproduct of the link, so Ninja looks at it again afterwards and relinks the game code when it changed
         add_custom_command(TARGET ${target} POST_BUILD
