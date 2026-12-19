@@ -171,4 +171,12 @@ bool ConsoleKey(int vk);     // the console action is bound to this key
 bool HostKey(KeyEvent event, int vk);  // that event's action is bound to this key and no key capture wants it
 bool ConsoleChar(unsigned c);  // the character a console key types, kept out of the console's line
 
+#ifndef _WIN32
+// Linux, from the main thread, which reads SDL's events: the mouse as OnRawInput takes it on Windows (motion, wheel
+// notches with +1 up, buttons: one went down or up), and the controllers as they are plugged in and out
+void OnMouse(int dx, int dy, int notch, bool buttons);
+void OnPadAdded(uint32_t id);
+void OnPadRemoved(uint32_t id);
+#endif
+
 }  // namespace input

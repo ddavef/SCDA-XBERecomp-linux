@@ -23,7 +23,16 @@
 
 #include <imgui.h>
 #include <backends/imgui_impl_vulkan.h>
+#ifdef _WIN32
 #include <backends/imgui_impl_win32.h>
+#else
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_vulkan.h>
+#include <backends/imgui_impl_sdl3.h>
+#include <unistd.h>
+
+#include "platform/linux/platform.h"
+#endif
 
 #include "app/app.h"
 #include "core/log.h"
@@ -40,6 +49,17 @@
 #include "image_symbols.h"
 
 using Microsoft::WRL::ComPtr;
+
+#ifndef _WIN32
+// the window calls this file makes, on the SDL window app::Window() is on Linux
+using HWND = SDL_Window*;
+inline bool GetClientRect(HWND w, RECT* r) {
+    int x = 0, y = 0;
+    SDL_GetWindowSizeInPixels(w, &x, &y);
+    *r = {0, 0, x, y};
+    return w != nullptr;
+}
+#endif
 
 namespace gpu {
 
@@ -928,8 +948,10 @@ private:
     bool hdr_ = false;
     bool tone_ = false;
     // HDR10 output: the window's display, the output asked and in use, the frame and panel targets it draws first
+#ifdef _WIN32
     ComPtr<IDXGIFactory4> factory_;  // tells the display's colour space and brightness
     HMONITOR hdr_mon_ = nullptr;
+#endif
     bool hdr_display_ = false;
     bool hdr_want_ = false;
     bool hdr_out_ = false;
@@ -1128,7 +1150,18 @@ bool VulkanBackend::CreateInstance() {
     vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
     std::vector<VkExtensionProperties> available(n);
     vkEnumerateInstanceExtensionProperties(nullptr, &n, available.data());
+#ifdef _WIN32
     std::vector<const char*> extensions = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
+#else
+    // the surface extensions SDL needs for the window: Wayland's or X11's
+    uint32_t sdl_n = 0;
+    const char* const* sdl_ext = SDL_Vulkan_GetInstanceExtensions(&sdl_n);
+    if (!sdl_ext) {
+        LOGE("vulkan: SDL has no surface for the window (%s)", SDL_GetError());
+        return false;
+    }
+    std::vector<const char*> extensions(sdl_ext, sdl_ext + sdl_n);
+#endif
     colorspace_ext_ = HasExtension(available, VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
     if (colorspace_ext_) extensions.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
     VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
@@ -1144,6 +1177,7 @@ bool VulkanBackend::CreateInstance() {
     return true;
 }
 
+#ifdef _WIN32
 bool VulkanBackend::CreateSurface(HWND hwnd) {
     VkWin32SurfaceCreateInfoKHR si{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
     si.hinstance = GetModuleHandleW(nullptr);
@@ -1155,6 +1189,19 @@ bool VulkanBackend::CreateSurface(HWND hwnd) {
     }
     return true;
 }
+#else
+bool VulkanBackend::CreateSurface(HWND window) {
+    bool made = false;
+    // on the window's thread, as SDL wants its window calls
+    platform::OnMainThread([&] { made = window && SDL_Vulkan_CreateSurface(window, instance_, nullptr, &surface_); });
+    if (!made) {
+        surface_ = VK_NULL_HANDLE;
+        LOGE("vulkan: no surface for the window (%s)", SDL_GetError());
+        return false;
+    }
+    return true;
+}
+#endif
 
 // a graphics queue family that presents to the surface, -1 without one
 int PresentingFamily(VkPhysicalDevice pd, VkSurfaceKHR surface) {
@@ -1375,9 +1422,14 @@ bool VulkanBackend::CreateLayouts() {
 
 // what this PC built in earlier runs; the driver drops data from another GPU or driver
 void VulkanBackend::CreatePipelineCache() {
+#ifdef _WIN32
     wchar_t exe[MAX_PATH];
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
     pipeline_file_ = app::ExeDir() / "shadercache" / (std::filesystem::path(exe).stem().wstring() + L"_vulkan.bin");
+#else
+    std::string exe = std::filesystem::canonical("/proc/self/exe").filename().string();
+    pipeline_file_ = app::ExeDir() / "shadercache" / (exe + "_vulkan.bin");
+#endif
     std::vector<uint8_t> data;
     if (FILE* f = _wfopen(pipeline_file_.c_str(), L"rb")) {
         std::fseek(f, 0, SEEK_END);
@@ -3676,6 +3728,16 @@ void VulkanBackend::Copy(const Surface& src, const Surface& dst, uint32_t count,
     }
 }
 
+#ifndef _WIN32
+// HDR10 output on Linux is not ported yet: the compositor tells it (Wayland's colour management), not DXGI
+void VulkanBackend::DetectHdr() {
+    static bool logged = false;
+    hdr_display_ = false;
+    app::g_hdr_display = false;
+    if (!logged) LOGR("Display HDR: off (HDR10 output is not ported to Linux yet)");
+    logged = true;
+}
+#else
 // the output the window's display has: a factory made before Windows HDR was switched no longer tells
 void VulkanBackend::DetectHdr() {
     HMONITOR mon = MonitorFromWindow(static_cast<HWND>(app::Window()), MONITOR_DEFAULTTONEAREST);
@@ -3694,6 +3756,7 @@ void VulkanBackend::DetectHdr() {
     LOGR("Display HDR: %s, peak %.0f nits, SDR white %.0f nits", hdr_display_ ? "on" : "off", peak_nits_,
          paper_nits_);
 }
+#endif
 
 // minimized: the swap chain waits for the window to come back
 void VulkanBackend::ResizeSwap() {
@@ -3870,7 +3933,11 @@ void VulkanBackend::BlitFrame(VkImageView r, bool pillarbox, DXGI_FORMAT rtv) {
 void VulkanBackend::RenderUi() {
     std::lock_guard lock(app::UiLock());
     ImGui_ImplVulkan_NewFrame();
+#ifdef _WIN32
     ImGui_ImplWin32_NewFrame();
+#else
+    ImGui_ImplSDL3_NewFrame();
+#endif
     ImGui::NewFrame();
     app::DrawUi();
     ImGui::Render();
@@ -4056,6 +4123,7 @@ void VulkanBackend::SavePipelineFile() {
     std::vector<uint8_t> data(size);
     if (vkGetPipelineCacheData(device_, pipeline_cache_, &size, data.data()) != VK_SUCCESS) return;
     std::filesystem::path tmp = pipeline_file_;
+#ifdef _WIN32
     tmp += L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
     bool ok = false;
     if (FILE* f = _wfopen(tmp.c_str(), L"wb")) {
@@ -4067,6 +4135,22 @@ void VulkanBackend::SavePipelineFile() {
         unsaved_ += n;
         return;
     }
+#else
+    // rename replaces the file in one step, so a process reading it at its start gets the old one or the new
+    tmp += "." + std::to_string(getpid()) + ".tmp";
+    bool ok = false;
+    if (FILE* f = std::fopen(tmp.c_str(), "wb")) {
+        ok = std::fwrite(data.data(), 1, size, f) == size;
+        ok = std::fclose(f) == 0 && ok;
+    }
+    std::error_code ec;
+    if (ok) std::filesystem::rename(tmp, pipeline_file_, ec);
+    if (!ok || ec) {
+        std::filesystem::remove(tmp, ec);
+        unsaved_ += n;
+        return;
+    }
+#endif
     LOGR("vulkan: pipeline cache %u new, %.1f MB saved", n, size / 1048576.0);
 }
 

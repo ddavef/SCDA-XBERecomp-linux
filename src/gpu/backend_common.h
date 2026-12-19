@@ -1,6 +1,7 @@
 #pragma once
 // What the Direct3D 11 and 12 backends share: formats and sizes, guest state read into draw constants and pipeline
 // keys, target bookkeeping, shader sources
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -11,6 +12,9 @@
 #include <d3dcommon.h>
 #include <dxgi1_6.h>
 #include <wrl/client.h>
+#else
+#include "platform/linux/d3d_types.h"
+#endif
 
 #include <array>
 #include <chrono>
@@ -280,9 +284,11 @@ std::unique_ptr<Backend> CreateD3D11Backend();
 std::unique_ptr<Backend> CreateD3D12Backend();
 std::unique_ptr<Backend> CreateVulkanBackend();
 
+#ifdef _WIN32
 // HDR10 output
 bool FindOutput(IDXGIFactory4* factory, HMONITOR mon, DXGI_OUTPUT_DESC1& desc);
 float SdrWhiteNits(HMONITOR mon);
+#endif
 
 // guest values
 float Bits(uint32_t v);

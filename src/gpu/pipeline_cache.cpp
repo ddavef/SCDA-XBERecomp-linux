@@ -1,3 +1,4 @@
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -6,6 +7,17 @@
 #endif
 #include <windows.h>
 #include <d3dcompiler.h>
+#else
+// Linux: the shader files and the build threads; the pipeline library and its keys are Direct3D 12's
+#include <fcntl.h>
+#include <pthread.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cerrno>
+using HANDLE = int;  // a file descriptor in place of a file handle
+constexpr HANDLE INVALID_HANDLE_VALUE = -1;
+#endif
 
 #include "gpu/pipeline_cache.h"
 
@@ -79,6 +91,7 @@ struct Keys {
     HANDLE file = INVALID_HANDLE_VALUE;
 };
 
+#ifdef _WIN32
 struct Library {
     ComPtr<ID3D12PipelineLibrary> lib;
     std::vector<uint8_t> blob;  // the library reads from it for its whole life
@@ -90,6 +103,7 @@ struct Library {
     std::atomic<int64_t> last_store{0};
     std::atomic<bool> saving{false};
 };
+#endif
 
 struct Pool {
     std::mutex lock;
@@ -105,10 +119,12 @@ Shaders& S() {
     static Shaders* s = new Shaders;
     return *s;
 }
+#ifdef _WIN32
 Library& L() {
     static Library* l = new Library;
     return *l;
 }
+#endif
 Pool& P() {
     static Pool* p = new Pool;
     return *p;
@@ -122,6 +138,33 @@ int64_t NowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+#ifndef _WIN32
+bool ReadAll(HANDLE h, std::vector<uint8_t>& out) {
+    struct stat st{};
+    if (fstat(h, &st) != 0 || uint64_t(st.st_size) > kMaxLibraryFile) return false;
+    out.resize(size_t(st.st_size));
+    size_t done = 0;
+    while (done < out.size()) {
+        ssize_t n = pread(h, out.data() + done, out.size() - done, off_t(done));
+        if (n <= 0) return false;
+        done += size_t(n);
+    }
+    return true;
+}
+
+void Truncate(HANDLE h, uint64_t size) {
+    if (ftruncate(h, off_t(size)) != 0) LOGW("shader cache: truncate failed (%s)", std::strerror(errno));
+}
+
+// one write at the end of the file, whole, whatever another process appends meanwhile: the file is opened O_APPEND
+void Append(HANDLE h, const void* p, size_t n) {
+    if (write(h, p, n) != ssize_t(n)) LOG_FIRST(1, "shader cache: append failed (%s)", std::strerror(errno));
+}
+
+HANDLE OpenFile(const std::filesystem::path& path, bool write) {
+    return open(path.c_str(), write ? O_RDWR | O_CREAT | O_APPEND | O_CLOEXEC : O_RDONLY | O_CLOEXEC, 0644);
+}
+#else
 bool ReadAll(HANDLE h, std::vector<uint8_t>& out) {
     LARGE_INTEGER size{};
     if (!GetFileSizeEx(h, &size) || uint64_t(size.QuadPart) > kMaxLibraryFile) return false;
@@ -149,6 +192,7 @@ void Append(HANDLE h, const void* p, size_t n) {
     DWORD done = 0;
     WriteFile(h, p, DWORD(n), &done, &at);
 }
+#endif
 
 // the records of a file read into s.data at from; where the good ones end, 0 without a valid header. over: a record
 // replaces one with its key already indexed
@@ -173,12 +217,20 @@ size_t Index(Shaders& s, size_t from, bool over) {
 
 void OpenShaders(const std::filesystem::path& path) {
     Shaders& s = S();
+#ifdef _WIN32
     s.file = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
                          FILE_ATTRIBUTE_NORMAL, nullptr);
     if (s.file == INVALID_HANDLE_VALUE) {
         LOGW("shader cache: %s cannot be opened (%lu)", path.string().c_str(), GetLastError());
         return;
     }
+#else
+    s.file = OpenFile(path, true);
+    if (s.file == INVALID_HANDLE_VALUE) {
+        LOGW("shader cache: %s cannot be opened (%s)", path.c_str(), std::strerror(errno));
+        return;
+    }
+#endif
     size_t good = 0;
     if (ReadAll(s.file, s.data) && s.data.size() <= kMaxShaderFile) good = Index(s, 0, true);
     if (good < s.data.size() || !good) {
@@ -197,11 +249,19 @@ void OpenShaders(const std::filesystem::path& path) {
 // the shaders a release ships, read only and after the player's own: a new player skips the compiler for them
 void OpenBase(const std::filesystem::path& path) {
     Shaders& s = S();
+#ifdef _WIN32
     HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return;
     std::vector<uint8_t> data;
     bool ok = ReadAll(h, data) && data.size() <= kMaxShaderFile;
     CloseHandle(h);
+#else
+    HANDLE h = OpenFile(path, false);
+    if (h == INVALID_HANDLE_VALUE) return;
+    std::vector<uint8_t> data;
+    bool ok = ReadAll(h, data) && data.size() <= kMaxShaderFile;
+    close(h);
+#endif
     if (!ok) return;
     size_t from = s.data.size(), before = s.index.size();
     s.data.insert(s.data.end(), data.begin(), data.end());
@@ -209,6 +269,7 @@ void OpenBase(const std::filesystem::path& path) {
     LOGI("shader cache: %zu more from %s", s.index.size() - before, path.filename().string().c_str());
 }
 
+#ifdef _WIN32
 // the records of data kept in k; where the good ones end, 0 without a valid header
 size_t IndexKeys(Keys& k, const std::vector<uint8_t>& data) {
     if (data.size() < sizeof(FileHeader)) return 0;
@@ -286,11 +347,17 @@ std::wstring Name(uint64_t name) {
     return text;
 }
 
+#endif
+
 void Run() {
+#ifdef _WIN32
     using SetDescription = HRESULT(WINAPI*)(HANDLE, PCWSTR);
     if (auto set = reinterpret_cast<SetDescription>(
             reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription"))))
         set(GetCurrentThread(), L"shader build");
+#else
+    pthread_setname_np(pthread_self(), "shader build");
+#endif
     Pool& p = P();
     for (;;) {
         std::function<void()> job;
@@ -319,6 +386,7 @@ void OpenShaderFiles() {
     OpenBase(dir / "base_shaders.bin");
 }
 
+#ifdef _WIN32
 void Open(ID3D12Device* dev, uint64_t root) {
     wchar_t exe[MAX_PATH];
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
@@ -330,16 +398,21 @@ void Open(ID3D12Device* dev, uint64_t root) {
     OpenLibrary(dev, dir / (stem + L"_pipelines.bin"));
     if (K().file == INVALID_HANDLE_VALUE) OpenKeys(dir / (stem + L"_pipeline_keys.bin"));
 }
+#endif
 
 ComPtr<ID3DBlob> FindShader(uint64_t key, uint64_t check) {
     Shaders& s = S();
     std::lock_guard lock(s.lock);
     auto it = s.index.find(key);
     if (it == s.index.end() || it->second.check != check) return nullptr;
+#ifdef _WIN32
     ComPtr<ID3DBlob> blob;
     if (FAILED(D3DCreateBlob(it->second.size, &blob))) return nullptr;
     std::memcpy(blob->GetBufferPointer(), s.data.data() + it->second.offset, it->second.size);
     return blob;
+#else
+    return MakeBlob(s.data.data() + it->second.offset, it->second.size);
+#endif
 }
 
 void AddShader(uint64_t key, uint64_t check, ID3DBlob* code) {
@@ -354,6 +427,7 @@ void AddShader(uint64_t key, uint64_t check, ID3DBlob* code) {
     Append(s.file, out.data(), out.size());
 }
 
+#ifdef _WIN32
 ComPtr<ID3D12PipelineState> LoadPipeline(uint64_t name, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& d) {
     Library& l = L();
     if (!l.lib) return nullptr;
@@ -396,6 +470,7 @@ void AddPipelineKey(const void* key, size_t size) {
     std::memcpy(out.data() + sizeof(r), key, size);
     Append(k.file, out.data(), out.size());
 }
+#endif
 
 void Post(std::function<void()> job, bool ahead) {
     Pool& p = P();
@@ -423,10 +498,13 @@ void DropJobs() {
     std::unique_lock lock(p.lock);
     p.jobs.clear();
     p.idle.wait(lock, [&] { return p.running == 0; });
+#ifdef _WIN32
     // a dropped save would leave it set
     L().saving = false;
+#endif
 }
 
+#ifdef _WIN32
 void CloseLibrary() {
     SavePipelineCache();
     Library& l = L();
@@ -435,11 +513,15 @@ void CloseLibrary() {
     l.blob.clear();
     l.unsaved = 0;
 }
+#endif
 
 }  // namespace gpu::cache
 
 namespace gpu {
 
+#ifndef _WIN32
+void SavePipelineCache() {}  // the Direct3D 12 library's; the Vulkan renderer saves its own
+#else
 void SavePipelineCache() {
     cache::Library& l = cache::L();
     std::lock_guard lock(l.save_lock);
@@ -466,5 +548,6 @@ void SavePipelineCache() {
     }
     LOGI("pipeline cache: %u new, %.1f MB saved", n, data.size() / 1048576.0);
 }
+#endif
 
 }  // namespace gpu

@@ -1,5 +1,6 @@
 #pragma once
 // Vulkan through vulkan-1.dll, loaded at run time: a PC without it still starts on Direct3D
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -7,11 +8,17 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#endif
 #ifndef VK_NO_PROTOTYPES
 #define VK_NO_PROTOTYPES
 #endif
 #include <vulkan/vulkan.h>
+#ifdef _WIN32
 #include <vulkan/vulkan_win32.h>
+#define VK_PLATFORM_SURFACE(X) X(vkCreateWin32SurfaceKHR)
+#else
+#define VK_PLATFORM_SURFACE(X)  // libvulkan.so.1; SDL makes the window's surface (SDL_Vulkan_CreateSurface)
+#endif
 
 namespace gpu {
 
@@ -33,7 +40,7 @@ namespace gpu {
     X(vkEnumerateDeviceExtensionProperties)        \
     X(vkCreateDevice)                              \
     X(vkGetDeviceProcAddr)                         \
-    X(vkCreateWin32SurfaceKHR)                     \
+    VK_PLATFORM_SURFACE(X)                         \
     X(vkDestroySurfaceKHR)                         \
     X(vkGetPhysicalDeviceSurfaceSupportKHR)        \
     X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR)   \

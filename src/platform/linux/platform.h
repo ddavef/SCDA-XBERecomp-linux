@@ -1,6 +1,9 @@
 #pragma once
 // What the shared sources call on Linux in place of a Win32 call they make on Windows
+#include <functional>
 #include <string>
+
+union SDL_Event;
 
 namespace platform {
 
@@ -10,5 +13,10 @@ void ErrorBox(const std::string& text);
 void RequestQuit();
 // the arguments after the executable's path, space separated, as GetCommandLineW has them after it on Windows
 const std::string& CommandLine();
+// fn on the main thread, which owns the window, returning once it has run there
+void OnMainThread(std::function<void()> fn);
+// main thread (input_events.cpp): the keyboard layout and text input once the window is up, then each SDL event
+void StartInput();
+void HandleInputEvent(const SDL_Event& e);
 
 }  // namespace platform

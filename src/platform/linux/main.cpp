@@ -1,10 +1,11 @@
-// The Linux entry point, in place of src/app/main.cpp. For now the game runs without a window: it boots into the
-// title's own code, which goes on until it needs what is not ported yet (pending.cpp).
+// The Linux entry point and the game window, in place of src/app/main.cpp. The main thread owns the SDL window and
+// runs its events; the window calls other threads make (the renderer's surface, a display change) come to it through
+// SDL_RunOnMainThread, as they come through the window's message queue on Windows.
 #include <pthread.h>
 #include <signal.h>
 
+#include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -13,6 +14,7 @@
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
+#include <backends/imgui_impl_sdl3.h>
 
 #include "app/app.h"
 #include "core/input.h"
@@ -24,12 +26,12 @@
 
 namespace {
 
+constexpr const char* kTitle = "Tom Clancy's Splinter Cell: Double Agent";
+
 int g_argc = 0;
 char** g_argv = nullptr;
-
-std::mutex g_quit_lock;
-std::condition_variable g_quit_cv;
-bool g_quit = false;
+SDL_Window* g_window = nullptr;
+std::atomic<bool> g_quit{false};
 
 bool HasArg(std::string_view arg) {
     for (int i = 1; i < g_argc; i++)
@@ -61,7 +63,7 @@ void CatchFaults() {
     signal(SIGPIPE, SIG_IGN);
 }
 
-// Ctrl+C and a terminating signal quit as the window's close button would. Blocked before any thread starts, so every
+// Ctrl+C and a terminating signal quit as the window's close button does. Blocked before any thread starts, so every
 // thread inherits the mask and only this one takes them.
 void WatchQuitSignals() {
     static sigset_t set;
@@ -77,17 +79,63 @@ void WatchQuitSignals() {
     }).detach();
 }
 
-// the monitor's refresh rate, read again each second; 0 when unknown
+// the window's monitor's refresh rate, read again each second; 0 when unknown
 uint32_t RefreshRate() {
     using clock = std::chrono::steady_clock;
     static uint32_t rate = 0;
     static clock::time_point next{};
     if (auto now = clock::now(); now >= next) {
         next = now + std::chrono::seconds(1);
-        const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());
+        SDL_DisplayID d = g_window ? SDL_GetDisplayForWindow(g_window) : 0;
+        const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(d ? d : SDL_GetPrimaryDisplay());
         rate = mode && mode->refresh_rate > 1 ? uint32_t(mode->refresh_rate + 0.5f) : 0;
     }
     return rate;
+}
+
+// main thread: the settings' monitor, display mode and size. Borderless is the desktop's own mode; Fullscreen the
+// mode nearest the setting's size, which a Wayland compositor emulates by scaling; Windowed the output's size.
+void ApplyNow() {
+    const app::Settings& s = app::Get();
+    std::string monitor;
+    {
+        std::lock_guard lock(app::UiLock());
+        monitor = s.monitor;
+    }
+    auto display = SDL_DisplayID(reinterpret_cast<uintptr_t>(app::MonitorHandle(monitor)));
+    app::Mode out = app::Output();
+    int at = int(SDL_WINDOWPOS_CENTERED_DISPLAY(display));
+    if (s.display_mode == app::DisplayMode::Windowed) {
+        float scale = std::max(SDL_GetDisplayContentScale(display), 1.0f);
+        SDL_SetWindowFullscreen(g_window, false);
+        SDL_SetWindowSize(g_window, int(out.width / scale), int(out.height / scale));
+        SDL_SetWindowPosition(g_window, at, at);
+    } else {
+        SDL_SetWindowPosition(g_window, at, at);  // onto the monitor first, so it goes full screen there
+        SDL_DisplayMode mode{};
+        bool change = s.display_mode == app::DisplayMode::Fullscreen && s.width && s.height &&
+                      SDL_GetClosestFullscreenDisplayMode(display, int(s.width), int(s.height), 0.0f, true, &mode);
+        SDL_SetWindowFullscreenMode(g_window, change ? &mode : nullptr);
+        SDL_SetWindowFullscreen(g_window, true);
+    }
+    SDL_SyncWindow(g_window);
+    app::g_display_applied++;
+}
+
+// the window's events, until the game quits; the calls other threads hand the main thread run in SDL_WaitEvent
+void RunEvents() {
+    while (!g_quit) {
+        SDL_Event e;
+        if (!SDL_WaitEventTimeout(&e, 100)) continue;
+        do {
+            {
+                std::lock_guard lock(app::UiLock());
+                if (ImGui::GetCurrentContext()) ImGui_ImplSDL3_ProcessEvent(&e);
+            }
+            if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) platform::RequestQuit();
+            platform::HandleInputEvent(e);
+        } while (SDL_PollEvent(&e));
+    }
 }
 
 }  // namespace
@@ -97,13 +145,14 @@ namespace platform {
 void ErrorBox(const std::string& text) {
     LOGE("%s", text.c_str());
     logx::Flush();
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Splinter Cell: Double Agent", text.c_str(), nullptr);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Splinter Cell: Double Agent", text.c_str(), g_window);
 }
 
 void RequestQuit() {
-    std::lock_guard lock(g_quit_lock);
     g_quit = true;
-    g_quit_cv.notify_all();
+    SDL_Event e{};
+    e.type = SDL_EVENT_QUIT;
+    SDL_PushEvent(&e);  // wakes the main thread's wait
 }
 
 const std::string& CommandLine() {
@@ -113,6 +162,11 @@ const std::string& CommandLine() {
         return s;
     }();
     return line;
+}
+
+void OnMainThread(std::function<void()> fn) {
+    if (SDL_IsMainThread()) return fn();
+    SDL_RunOnMainThread([](void* p) { (*static_cast<std::function<void()>*>(p))(); }, &fn, true);
 }
 
 }  // namespace platform
@@ -134,15 +188,18 @@ int Instance() {
     return n;
 }
 
-void* Window() { return nullptr; }
+void* Window() { return g_window; }
 
 std::recursive_mutex& UiLock() {
     static std::recursive_mutex m;
     return m;
 }
 
-void ApplyDisplay() {}
-void OpenGameWindow(bool) {}
+// any thread; returns at once, as the message Windows posts
+void ApplyDisplay() {
+    SDL_RunOnMainThread([](void*) { ApplyNow(); }, nullptr, false);
+}
+void OpenGameWindow(bool) {}  // the window is up from the start: no splash or handover yet
 
 void Pace() {
     using clock = std::chrono::steady_clock;
@@ -174,7 +231,7 @@ int main(int argc, char** argv) {
     bool relaunched = HasArg("--relaunched");
     std::string log = app::Instance() > 1 ? "scda-" + std::to_string(app::Instance()) : "scda";
     logx::Init((app::ExeDir() / "logs").string(), log, relaunched);
-    if (!SDL_Init(SDL_INIT_VIDEO)) LOGW("SDL video: %s", SDL_GetError());  // the monitors, and the window to come
+    if (!SDL_Init(SDL_INIT_VIDEO)) LOGE("SDL video: %s", SDL_GetError());
     app::Load();
     if (relaunched && !logx::kVerbose) {
         LOGR("Relaunched: %s", std::filesystem::canonical("/proc/self/exe").filename().c_str());
@@ -186,24 +243,37 @@ int main(int argc, char** argv) {
     if (!app::FindGame(game)) return 1;
     if (!app::PrepareGameCode(game)) return 1;
 
+    std::string title = app::Instance() ? std::string(kTitle) + " [" + std::to_string(app::Instance()) + "]" : kTitle;
+    g_window = SDL_CreateWindow(title.c_str(), 1280, 720,
+                                SDL_WINDOW_VULKAN | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_RESIZABLE |
+                                    SDL_WINDOW_HIDDEN);
+    if (!g_window) {
+        platform::ErrorBox(std::string("The game window could not be opened: ") + SDL_GetError());
+        return 1;
+    }
+    ApplyNow();
+    SDL_ShowWindow(g_window);
+    SDL_RaiseWindow(g_window);  // asks the compositor for the keyboard (Wayland's xdg-activation)
+    LOGI("window: %s, video driver %s", app::Get().display_mode == app::DisplayMode::Windowed ? "windowed" : "full screen",
+         SDL_GetCurrentVideoDriver());
+
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+    ImGui_ImplSDL3_InitForVulkan(g_window);
 
     input::Init(app::Window());
     input::LoadBindings();
+    platform::StartInput();
     std::string hdd = app::Instance() > 1 ? "hdd" + std::to_string(app::Instance()) : "hdd";
     if (!kernel::Boot(std::move(game.xbe), IMAGE_XBE, game.dir.string(), (app::ExeDir() / hdd).string())) {
         platform::ErrorBox("The game failed to start, see the log in the logs folder.");
         return 1;
     }
 
-    {
-        std::unique_lock lock(g_quit_lock);
-        g_quit_cv.wait(lock, [] { return g_quit; });
-    }
+    RunEvents();
     gpu::SavePipelineCache();
     logx::Flush();
     kernel::Shutdown(0);

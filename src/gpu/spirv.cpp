@@ -1,4 +1,5 @@
 // HLSL to SPIR-V for the Vulkan renderer, with DXC beside the exe
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -11,6 +12,11 @@
 #include <d3dcompiler.h>
 #include <dxcapi.h>
 #include <wrl/client.h>
+#else
+#include <vector>
+
+#include "platform/linux/dxc.h"  // the system's DXC, in a file of its own
+#endif
 
 #include <cstring>
 #include <iterator>
@@ -24,6 +30,7 @@ namespace gpu {
 
 namespace {
 
+#ifdef _WIN32
 DxcCreateInstanceProc Dxc() {
     static DxcCreateInstanceProc create = [] {
         HMODULE m = LoadLibraryW(L"dxcompiler.dll");
@@ -32,11 +39,29 @@ DxcCreateInstanceProc Dxc() {
     }();
     return create;
 }
+#endif
 
 std::wstring Wide(const std::string& s) { return std::wstring(s.begin(), s.end()); }
 
 }  // namespace
 
+#ifndef _WIN32
+// the Windows one's arguments, below: keep them in step
+ComPtr<ID3DBlob> CompileSpirv(const std::string& src, const std::string& entry, const std::string& profile,
+                              std::string& errors) {
+    std::wstring target = Wide(profile);
+    std::wstring main = Wide(entry);
+    std::wstring textures = std::to_wstring(kSpirvTextureBinding);
+    std::wstring samplers = std::to_wstring(kSpirvSamplerBinding);
+    std::vector<const wchar_t*> args = {L"-spirv", L"-T", target.c_str(), L"-E", main.c_str(), L"-HV", L"2018",
+                                        L"-fspv-target-env=vulkan1.1", L"-fspv-entrypoint-name=main",
+                                        L"-fvk-use-dx-position-w", L"-fvk-b-shift", L"0", L"0", L"-fvk-t-shift",
+                                        textures.c_str(), L"0", L"-fvk-s-shift", samplers.c_str(), L"0"};
+    std::vector<uint8_t> spirv;
+    if (!platform::DxcCompile(src, args, spirv, errors)) return nullptr;
+    return MakeBlob(spirv.data(), spirv.size());
+}
+#else
 ComPtr<ID3DBlob> CompileSpirv(const std::string& src, const std::string& entry, const std::string& profile,
                               std::string& errors) {
     // a compiler is not to be shared between threads: one per build thread
@@ -76,5 +101,6 @@ ComPtr<ID3DBlob> CompileSpirv(const std::string& src, const std::string& entry, 
     std::memcpy(code->GetBufferPointer(), spirv->GetBufferPointer(), spirv->GetBufferSize());
     return code;
 }
+#endif
 
 }  // namespace gpu

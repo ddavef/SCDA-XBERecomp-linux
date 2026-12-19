@@ -156,10 +156,9 @@ if(NOT WIN32)
     # Linux: the shared sources that build here, and src/platform/linux in place of the rest. The list shrinks as the
     # port goes on; what stays in it is Windows only (Direct3D, XAudio2, the Win32 window)
     set(LINUX_LEFT_OUT
-        app/cursor app/focus_pause app/game_code app/handover app/main app/menu app/splash app/system_info
-        audio/xaudio2 core/input
-        gpu/backend_common gpu/d3d11 gpu/d3d12 gpu/fsr gpu/pipeline_cache gpu/render_thread gpu/spirv
-        gpu/texturedumper gpu/vulkan gpu/vulkan_api)
+        app/cursor app/game_code app/handover app/main app/menu app/splash app/system_info
+        audio/xaudio2
+        gpu/d3d11 gpu/d3d12 gpu/fsr gpu/texturedumper)
     set(LINUX_HOST_SOURCES ${HOST_SOURCES})
     list(FILTER LINUX_HOST_SOURCES EXCLUDE REGEX "/src/gpu/fsr/")
     foreach(file ${LINUX_LEFT_OUT})
@@ -167,6 +166,9 @@ if(NOT WIN32)
     endforeach()
     file(GLOB LINUX_PLATFORM_SOURCES CONFIGURE_DEPENDS src/platform/linux/*.cpp)
     list(APPEND LINUX_HOST_SOURCES ${LINUX_PLATFORM_SOURCES})
+    # ImGui's SDL3 backend predates SDL 3.2's names (SDL_TRUE); SDL maps them for it alone
+    set_source_files_properties(${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp PROPERTIES
+        COMPILE_DEFINITIONS SDL_ENABLE_OLD_NAMES)
     find_package(Threads REQUIRED)
     # the game code's partitions are large: fewer at once than the cores, to stay within memory
     set(SCDA_CODE_JOBS 4 CACHE STRING "game code partitions compiled at once")
@@ -232,7 +234,8 @@ function(scda_image target xbe config partitions game_dir)
         set(overrides ${COMPILER_DIR}/${target}.overrides)
         add_executable(${target} ${LINUX_HOST_SOURCES} ${GAME_SOURCES} ${XBE_HASH}
             ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp
-            ${imgui_SOURCE_DIR}/imgui_widgets.cpp)
+            ${imgui_SOURCE_DIR}/imgui_widgets.cpp ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
+            ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp)
         add_dependencies(${target} recompile_${target} build_info compiler_files)
         set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON)
         target_include_directories(${target} PRIVATE src ${GEN})

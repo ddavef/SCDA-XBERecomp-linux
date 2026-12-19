@@ -1,5 +1,6 @@
 // Pause on focus loss: the game thread waits while the window is in the background or minimized, with its sound
 // and the guest's clocks stopped. Never in a network session, where the other machines would time out.
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -7,6 +8,9 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include "platform/linux/win32_input.h"  // the SDL window's focus, as Windows has it
+#endif
 
 #include "app/app.h"
 #include "audio/output.h"

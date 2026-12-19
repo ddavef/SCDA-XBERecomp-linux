@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -23,6 +24,9 @@
 #endif
 #include <windows.h>
 #include <xinput.h>
+#else
+#include "platform/linux/win32_input.h"
+#endif
 
 #include <SDL3/SDL.h>
 
@@ -833,12 +837,14 @@ void UpdatePads() {
     uint64_t now = NowMs();
     if (now == last) return;
     last = now;
+#ifdef _WIN32
     SDL_PumpEvents();
     SDL_Event e;
     while (SDL_PeepEvents(&e, 1, SDL_GETEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST) == 1) {
         if (e.type == SDL_EVENT_GAMEPAD_ADDED) AddPad(e.gdevice.which);
         else if (e.type == SDL_EVENT_GAMEPAD_REMOVED) RemovePad(e.gdevice.which);
     }
+#endif  // elsewhere the main thread reads SDL's events, the window's with them, and hands these on (OnPadAdded)
 }
 
 void StartPads() {
@@ -1068,11 +1074,46 @@ uint16_t HeldOnAnyController() {
 
 void Init(void* hwnd) {
     g_hwnd = static_cast<HWND>(hwnd);
+#ifdef _WIN32
     RAWINPUTDEVICE mouse{1, 2, 0, g_hwnd};  // generic desktop page, mouse usage
     RegisterRawInputDevices(&mouse, 1, sizeof(mouse));
+#endif
     StartPads();
 }
 
+#ifndef _WIN32
+void OnRawInput(void*) {}
+
+// OnRawInput's below, with SDL's mouse: keep them in step
+void OnMouse(int dx, int dy, int notch, bool buttons) {
+    // noted while the input is taken too, so a key capture sees the wheel
+    if (notch && g_hwnd && GetForegroundWindow() == g_hwnd) g_wheel_ms[notch < 0] = NowMs();
+    if (!Active()) return;
+    // only the clip: settling would drop a held key that keeps a menu open (quick inventory)
+    if (MapDrag()) Pin();
+    else if (Pointing()) ClipCursor(nullptr);
+    else Clip();
+    if (dx || dy || buttons) g_keyboard_ms = NowMs();
+    g_dx += dx;
+    g_dy += dy;
+    if (!notch) return;
+    // the map, menus and the interaction list keep the wheel whatever it is bound to, as the arrows
+    if (g_map) {
+        Notch(notch);
+    } else if (g_menu || g_list) {
+        g_menu_wheel += notch * WHEEL_DELTA;
+    }
+    if (g_map || g_menu || g_list) return;
+    int vk = notch > 0 ? kWheelUp : kWheelDown;
+    std::lock_guard lock(g_bind_lock);
+    for (size_t i = 0; i < kCount; i++) {
+        if (ZoomOf(i) && std::ranges::find(g_binds[i], vk) != g_binds[i].end()) Notch(ZoomOf(i));
+    }
+}
+
+void OnPadAdded(uint32_t id) { AddPad(SDL_JoystickID(id)); }
+void OnPadRemoved(uint32_t id) { RemovePad(SDL_JoystickID(id)); }
+#else
 void OnRawInput(void* handle) {
     RAWINPUT ri;
     UINT size = sizeof(ri);
@@ -1106,6 +1147,7 @@ void OnRawInput(void* handle) {
         if (ZoomOf(i) && std::ranges::find(g_binds[i], vk) != g_binds[i].end()) Notch(ZoomOf(i));
     }
 }
+#endif
 
 void OnPress() { g_press_counts = Active() && Pointing(); }
 

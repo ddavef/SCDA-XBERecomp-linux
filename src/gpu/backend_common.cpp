@@ -1,6 +1,8 @@
 #include "gpu/backend_common.h"
 
+#ifdef _WIN32
 #include <d3dcompiler.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -39,6 +41,7 @@ ComPtr<ID3DBlob> CompileHlsl(const std::string& src, const std::string& entry, c
     if (profile.starts_with(kSpirvPrefix)) {
         code = CompileSpirv(src, entry, profile.substr(std::strlen(kSpirvPrefix)), errors);
     } else {
+#ifdef _WIN32
         ComPtr<ID3DBlob> err;
         HRESULT hr = D3DCompile(src.data(), src.size(), nullptr, nullptr, nullptr, entry.c_str(), profile.c_str(),
                                 D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &code, &err);
@@ -46,6 +49,9 @@ ComPtr<ID3DBlob> CompileHlsl(const std::string& src, const std::string& entry, c
             code = nullptr;
             errors = err ? static_cast<const char*>(err->GetBufferPointer()) : "?";
         }
+#else
+        errors = "Direct3D bytecode is Windows only";  // the Vulkan renderer asks for SPIR-V alone
+#endif
     }
     if (!code) {
         LOGE("shaders: %s compile failed: %s", profile.c_str(), errors.c_str());
@@ -247,6 +253,7 @@ constexpr uint32_t kBmpInfoBytes = 40;
 
 }  // namespace
 
+#ifdef _WIN32
 // the output showing monitor mon, false when no adapter has it
 bool FindOutput(IDXGIFactory4* factory, HMONITOR mon, DXGI_OUTPUT_DESC1& desc) {
     ComPtr<IDXGIAdapter1> adapter;
@@ -294,6 +301,7 @@ float SdrWhiteNits(HMONITOR mon) {
     }
     return kDefaultPaperNits;
 }
+#endif
 
 float Bits(uint32_t v) {
     float f;
@@ -681,6 +689,7 @@ std::array<float, 9> ColourBlindMatrix(uint32_t mode) {
     return m;
 }
 
+#ifdef _WIN32
 std::unique_ptr<Backend> CreateBackend(app::Renderer renderer) {
     switch (renderer) {
         case app::Renderer::D3D11: return CreateD3D11Backend();
@@ -688,6 +697,10 @@ std::unique_ptr<Backend> CreateBackend(app::Renderer renderer) {
         default: return CreateD3D12Backend();
     }
 }
+#else
+// Vulkan whatever the settings name: a scda.toml from Windows may name Direct3D
+std::unique_ptr<Backend> CreateBackend(app::Renderer) { return CreateVulkanBackend(); }
+#endif
 
 uint32_t CmpFunc(uint32_t v) {
     uint32_t n = v >= 0x200 && v <= 0x207 ? v - 0x200 : 7;
@@ -801,10 +814,15 @@ uint64_t ShaderStore::Check(uint64_t hash) {
 }
 
 void StartCapture(CaptureLog& cap) {
+    char stamp[32];
+#ifdef _WIN32
     SYSTEMTIME tm;
     GetLocalTime(&tm);
-    char stamp[32];
     snprintf(stamp, sizeof(stamp), "%02u%02u%02u", tm.wHour, tm.wMinute, tm.wSecond);
+#else
+    std::time_t now = std::time(nullptr);
+    std::strftime(stamp, sizeof(stamp), "%H%M%S", std::localtime(&now));
+#endif
     std::error_code ec;
     cap.dir = app::ExeDir() / "captures" / stamp;
     std::filesystem::create_directories(cap.dir, ec);
