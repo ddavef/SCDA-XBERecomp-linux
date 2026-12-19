@@ -172,6 +172,11 @@ void RunEvents() {
         SDL_Event e;
         if (!SDL_WaitEventTimeout(&e, 100)) continue;
         do {
+            // the boot splash's own, kept from the game's input and focus
+            if (SDL_Window* from = SDL_GetWindowFromEvent(&e); from && from != g_window) {
+                platform::SplashEvent(e);
+                continue;
+            }
             {
                 std::lock_guard lock(app::UiLock());
                 if (ImGui::GetCurrentContext()) ImGui_ImplSDL3_ProcessEvent(&e);
@@ -245,7 +250,16 @@ std::recursive_mutex& UiLock() {
 void ApplyDisplay() {
     SDL_RunOnMainThread([](void*) { ApplyNow(); }, nullptr, false);
 }
-void OpenGameWindow(bool) {}  // the window is up from the start: no splash or handover yet
+// after the boot splash (splash.cpp). The splash goes once the window has asked for the keyboard: on Wayland the
+// request is granted as the splash's, which has it, where Windows closes the splash first
+void OpenGameWindow(bool apply) {
+    platform::OnMainThread([apply] {
+        if (apply) ApplyNow();
+        SDL_ShowWindow(g_window);
+        SDL_RaiseWindow(g_window);
+        CloseSplash();
+    });
+}
 
 void Pace() {
     using clock = std::chrono::steady_clock;
@@ -280,6 +294,9 @@ int main(int argc, char** argv) {
     bool relaunched = HasArg("--relaunched");
     std::string log = app::Instance() > 1 ? "scda-" + std::to_string(app::Instance()) : "scda";
     logx::Init((app::ExeDir() / "logs").string(), log, relaunched);
+    // closing the boot splash, the only window shown then, leaves the game booting as on Windows; the game window's
+    // close quits on its own (RunEvents)
+    SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
     if (!SDL_Init(SDL_INIT_VIDEO)) LOGE("SDL video: %s", SDL_GetError());
     app::Load();
     if (relaunched && !logx::kVerbose) {
@@ -292,6 +309,7 @@ int main(int argc, char** argv) {
     if (!app::FindGame(game)) return 1;
     if (!app::PrepareGameCode(game)) return 1;
 
+    bool splash = app::OpenSplash();
     std::string title = app::Instance() ? std::string(kTitle) + " [" + std::to_string(app::Instance()) + "]" : kTitle;
     g_window = SDL_CreateWindow(title.c_str(), 1280, 720,
                                 SDL_WINDOW_VULKAN | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_RESIZABLE |
@@ -302,9 +320,12 @@ int main(int argc, char** argv) {
     }
     // relaunched: the previous instance's window stays up under this one until its first frames (handover.cpp)
     app::StartHandover();
-    ApplyNow();
-    SDL_ShowWindow(g_window);
-    SDL_RaiseWindow(g_window);  // asks the compositor for the keyboard (Wayland's xdg-activation)
+    // behind a splash the window stays hidden until the game's first frame (app::OpenGameWindow)
+    if (!splash) {
+        ApplyNow();
+        SDL_ShowWindow(g_window);
+        SDL_RaiseWindow(g_window);  // asks the compositor for the keyboard (Wayland's xdg-activation)
+    }
     LOGI("window: %s, video driver %s", app::Get().display_mode == app::DisplayMode::Windowed ? "windowed" : "full screen",
          SDL_GetCurrentVideoDriver());
 

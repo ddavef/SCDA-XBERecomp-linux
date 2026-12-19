@@ -522,8 +522,11 @@ std::vector<uint8_t> LevelZeroBgra(const Image& img) {
     uint32_t w = img.width;
     uint32_t h = img.height;
     std::vector<uint8_t> px(size_t(w) * h * 4);
-    if (img.format == DXGI_FORMAT_B8G8R8A8_UNORM) {
+    if (Uncompressed(img.format)) {
         for (uint32_t y = 0; y < h; y++) std::memcpy(&px[size_t(y) * w * 4], &top.px[size_t(y) * top.pitch], w * 4);
+        if (img.format == DXGI_FORMAT_R8G8B8A8_UNORM) {
+            for (size_t i = 0; i < px.size(); i += 4) std::swap(px[i], px[i + 2]);
+        }
         return px;
     }
     bool bc1 = img.format == DXGI_FORMAT_BC1_UNORM;
@@ -563,8 +566,8 @@ void WritePng(const fs::path& path, const Image& img) {
     SDL_DestroySurface(s);
 }
 
-bool ReadPng(const fs::path& path, Image& img) {
-    SDL_Surface* file = SDL_LoadPNG(Utf8(path).c_str());
+// a picture SDL read, which this takes, as B8G8R8A8 level 0; one without alpha comes out opaque
+bool FromSurface(SDL_Surface* file, Image& img) {
     SDL_Surface* bgra = file ? SDL_ConvertSurface(file, SDL_PIXELFORMAT_BGRA32) : nullptr;
     SDL_DestroySurface(file);
     if (!bgra) return false;
@@ -585,6 +588,8 @@ bool ReadPng(const fs::path& path, Image& img) {
     SDL_DestroySurface(bgra);
     return ok;
 }
+
+bool ReadPng(const fs::path& path, Image& img) { return FromSurface(SDL_LoadPNG(Utf8(path).c_str()), img); }
 #endif
 
 // Mipmaps
@@ -776,6 +781,21 @@ bool UpdatePackFiles() {
 }
 
 }  // namespace
+
+#ifndef _WIN32
+bool ReadImage(const fs::path& path, Image& out) {
+    out = Image{};
+    if (_wcsicmp(path.extension().c_str(), L".bmp") == 0) return FromSurface(SDL_LoadBMP(Utf8(path).c_str()), out);
+    if (_wcsicmp(path.extension().c_str(), L".dds") != 0) return ReadPng(path, out);
+    Image dds;
+    if (!ReadDds(path, dds)) return false;
+    std::vector<uint8_t> px = LevelZeroBgra(dds);
+    if (px.empty()) return false;
+    out = Image{DXGI_FORMAT_B8G8R8A8_UNORM, dds.width, dds.height, {}};
+    out.levels.push_back({std::move(px), dds.width * 4});
+    return true;
+}
+#endif
 
 bool Update() {
     bool changed = LatchSettings();

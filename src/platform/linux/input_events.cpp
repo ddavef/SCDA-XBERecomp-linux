@@ -140,13 +140,20 @@ void SetKey(int vk, bool down) {
 }
 
 // WM_SETCURSOR's rules (src/app/main.cpp): the arrow over the settings panel and the console, the game's cursor where
-// it points, none in play; a mouse held as relative motion shows none whatever
+// it points (the custom one, cursor.cpp), none in play; a mouse held as relative motion shows none whatever
 void RefreshCursorNow() {
     if (!Win() || g_clip) return;
     bool pointing = (input::InMenu() || input::Pointer()) && !input::Movie() && input::KeyboardActive() &&
                     !input::NetSession() && !input::MapDrag();
-    if (app::MenuOpen() || app::ConsoleOpen() || pointing) SDL_ShowCursor();
-    else SDL_HideCursor();
+    bool panel = app::MenuOpen() || app::ConsoleOpen();
+    if (!panel && !pointing) {
+        SDL_HideCursor();
+        return;
+    }
+    auto* cursor = panel ? nullptr : static_cast<SDL_Cursor*>(app::MenuCursor());
+    if (!cursor) cursor = SDL_GetDefaultCursor();
+    if (SDL_GetCursor() != cursor) SDL_SetCursor(cursor);
+    SDL_ShowCursor();
 }
 
 void ApplyClip(void*) {

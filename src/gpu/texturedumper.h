@@ -1,6 +1,9 @@
 #pragma once
 #include <cstdint>
 #include <vector>
+#ifndef _WIN32
+#include <filesystem>
+#endif
 
 #include <dxgiformat.h>
 
@@ -44,5 +47,11 @@ void Dump(uint64_t key, const TextureDesc& d, const uint8_t* guest, const uint32
 // Ready moves the image into out; the first ask starts loading it off the calling thread.
 // None: replacement off, no pack image for key, or its file did not load
 Lookup Take(uint64_t key, Image& out);
+
+#ifndef _WIN32
+// Linux, for the menu cursor and the boot splash, which read their files through WIC on Windows: a PNG, BMP or DDS
+// file's top level as B8G8R8A8, rows tightly packed; false when it does not read
+bool ReadImage(const std::filesystem::path& path, Image& out);
+#endif
 
 }  // namespace gpu::texturedumper

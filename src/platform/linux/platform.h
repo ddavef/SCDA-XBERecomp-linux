@@ -22,5 +22,7 @@ std::string ActivationToken();
 // main thread (input_events.cpp): the keyboard layout and text input once the window is up, then each SDL event
 void StartInput();
 void HandleInputEvent(const SDL_Event& e);
+// main thread (splash.cpp): an event of a window other than the game's, the boot splash's
+void SplashEvent(const SDL_Event& e);
 
 }  // namespace platform
