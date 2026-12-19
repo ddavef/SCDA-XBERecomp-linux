@@ -21,6 +21,9 @@ set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
 set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
 set(SDL_RENDER OFF CACHE BOOL "" FORCE)
+if(NOT WIN32)
+    set(SDL_RENDER ON CACHE BOOL "" FORCE)  # the first start's progress window draws with it
+endif()
 set(SDL_GPU OFF CACHE BOOL "" FORCE)
 set(SDL_CAMERA OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(SDL3 GIT_REPOSITORY https://github.com/libsdl-org/SDL.git GIT_TAG release-3.4.16 GIT_SHALLOW TRUE)
@@ -167,8 +170,8 @@ if(NOT WIN32)
     file(GLOB LINUX_PLATFORM_SOURCES CONFIGURE_DEPENDS src/platform/linux/*.cpp)
     list(APPEND LINUX_HOST_SOURCES ${LINUX_PLATFORM_SOURCES})
     # ImGui's SDL3 backend predates SDL 3.2's names (SDL_TRUE); SDL maps them for it alone
-    set_source_files_properties(${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp PROPERTIES
-        COMPILE_DEFINITIONS SDL_ENABLE_OLD_NAMES)
+    set_source_files_properties(${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
+        ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlrenderer3.cpp PROPERTIES COMPILE_DEFINITIONS SDL_ENABLE_OLD_NAMES)
     # the compositor's activation tokens for the relaunch handover (src/platform/linux/handover.cpp): the protocol
     # SDL's source carries, made into client code, and libwayland-client
     find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
@@ -251,7 +254,7 @@ function(scda_image target xbe config partitions game_dir)
         add_executable(${target} ${LINUX_HOST_SOURCES} ${GAME_SOURCES} ${XBE_HASH}
             ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp
             ${imgui_SOURCE_DIR}/imgui_widgets.cpp ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
-            ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp)
+            ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlrenderer3.cpp)
         add_dependencies(${target} recompile_${target} build_info compiler_files)
         set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON)
         target_include_directories(${target} PRIVATE src ${GEN})
@@ -272,14 +275,19 @@ function(scda_image target xbe config partitions game_dir)
         # without a C library or crt files, as the first start build will have to: its C library calls, and the
         # C++ runtime's its catch clauses need, bind to the libraries the executable loaded
         add_library(${target}_code SHARED ${GEN_SOURCES})
+        # relinked with the executable, as a DLL is with its import library: a library without a first start's
+        # stamp is current when newer than the executable (src/platform/linux/game_code.cpp)
         set_target_properties(${target}_code PROPERTIES OUTPUT_NAME ${target} PREFIX "" SUFFIX ".so"
-            CXX_EXTENSIONS OFF LINK_DEPENDS ${overrides} JOB_POOL_COMPILE game_code)
+            CXX_EXTENSIONS OFF LINK_DEPENDS "${overrides};$<TARGET_FILE:${target}>" JOB_POOL_COMPILE game_code)
         add_dependencies(${target}_code recompile_${target} ${target})
         target_include_directories(${target}_code PRIVATE src ${GEN})
         target_include_directories(${target}_code SYSTEM PRIVATE src/cpu/freestanding)
         target_compile_definitions(${target}_code PRIVATE X86_GAME_CODE)
         target_compile_options(${target}_code PRIVATE -O2 -fno-strict-aliasing -nostdinc -nostdinc++ -w)
         target_link_options(${target}_code PRIVATE -fuse-ld=lld -nostdlib -Wl,--dynamic-list=${overrides})
+        # a stamp from an earlier first start build would outrank this library
+        add_custom_command(TARGET ${target}_code POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E rm -f ${COMPILER_DIR}/work/${target}/built.txt)
         return()
     endif()
     add_executable(${target} WIN32 ${HOST_SOURCES} ${GAME_SOURCES} ${IMGUI_SOURCES} ${XBE_HASH}

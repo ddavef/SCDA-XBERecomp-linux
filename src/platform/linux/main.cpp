@@ -199,6 +199,8 @@ void RequestQuit() {
     SDL_PushEvent(&e);  // wakes the main thread's wait
 }
 
+bool QuitRequested() { return g_quit; }
+
 const std::string& CommandLine() {
     static const std::string line = [] {
         std::string s;
