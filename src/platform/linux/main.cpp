@@ -304,6 +304,7 @@ int main(int argc, char** argv) {
     } else {
         app::LogSystem();
     }
+    platform::StartGameMode();
 
     app::GameFiles game;
     if (!app::FindGame(game)) return 1;

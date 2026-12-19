@@ -85,6 +85,12 @@ constexpr Entry kEntries[] = {
     {"(DEFAULT)", {u"(par défaut)", u"(Standard)", u"(predefinito)", u"(por defecto)"}},
     {"(RESTART)", {u"(redémarrage)", u"(Neustart)", u"(riavvio)", u"(reinicio)"}},
     {"(PRIMARY)", {u"(principal)", u"(primär)", u"(principale)", u"(principal)"}},
+#ifndef _WIN32
+    // GameMode's states (src/platform/linux/gamemode.cpp)
+    {"NOT INSTALLED", {u"Non installé", u"Nicht installiert", u"Non installato", u"No instalado"}},
+    {"(BY LAUNCHER)", {u"(par le lanceur)", u"(vom Launcher)", u"(dal launcher)", u"(por el lanzador)"}},
+    {"(FAILED)", {u"(échec)", u"(fehlgeschlagen)", u"(non riuscito)", u"(fallido)"}},
+#endif
     {"ENGLISH", {u"Anglais", u"Englisch", u"Inglese", u"Inglés"}},
     {"FRENCH", {u"Français", u"Französisch", u"Francese", u"Francés"}},
     {"GERMAN", {u"Allemand", u"Deutsch", u"Tedesco", u"Alemán"}},

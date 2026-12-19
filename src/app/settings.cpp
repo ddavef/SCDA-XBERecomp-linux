@@ -187,6 +187,9 @@ void Load() {
     s.aim_vertical_sensitivity = float(t["aim_vertical_sensitivity"].value_or(double(s.aim_vertical_sensitivity)));
     s.skip_intros = t["skip_intros"].value_or(s.skip_intros);
     s.pause_on_focus_loss = t["pause_on_focus_loss"].value_or(s.pause_on_focus_loss);
+#ifndef _WIN32
+    s.gamemode = t["gamemode"].value_or(s.gamemode);
+#endif
     std::string language = t["language"].value_or(s.language);
     bool known = std::find(std::begin(kLanguages), std::end(kLanguages), language) != std::end(kLanguages);
     if (known || language == "auto") s.language = language;
@@ -274,6 +277,9 @@ toml::table Table() {
                   {"aim_vertical_sensitivity", double(s.aim_vertical_sensitivity)},
                   {"skip_intros", s.skip_intros},
                   {"pause_on_focus_loss", s.pause_on_focus_loss},
+#ifndef _WIN32
+                  {"gamemode", s.gamemode},
+#endif
                   {"language", s.language},
                   {"audio_output", int64_t(s.audio_output)},
                   {"coop_tick_rate", int64_t(s.coop_tick_rate)},

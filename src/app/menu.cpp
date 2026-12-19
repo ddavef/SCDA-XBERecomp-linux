@@ -23,6 +23,7 @@
 #else
 #include <SDL3/SDL.h>
 
+#include "platform/linux/platform.h"     // GameMode's state
 #include "platform/linux/win32_input.h"  // the key codes a capture compares
 #endif
 
@@ -348,6 +349,9 @@ enum RowId {
     kSensitivityVertical, kPadDeadZone, kPadHorizontal, kPadVertical, kPadAimHorizontal, kPadAimVertical,
     kVibration, kGyroAiming, kGyroSensitivity, kGyroAxis, kGyroButton, kGyroButtonMode, kGyroRecenter, kGyroCalibrate,
     kTextureReplacement, kTextureDumping, kDumpFormat, kRenderer
+#ifndef _WIN32
+    , kGameMode
+#endif
 };
 
 using rows::Kind;
@@ -394,6 +398,9 @@ constexpr Row kSettingsRows[] = {
     {Kind::Heading, -1, "GENERAL"},
     {Kind::Value, kSkipIntros, "SKIP INTROS"},
     {Kind::Value, kPauseOnFocusLoss, "PAUSE ON FOCUS LOSS"},
+#ifndef _WIN32
+    {Kind::Value, kGameMode, "GAMEMODE"},
+#endif
     {Kind::Value, kLanguage, "LANGUAGE"},
     {Kind::Value, kAudioOutput, "AUDIO OUTPUT"},
     {Kind::Value, kTickRate, "COOP TICK RATE"},
@@ -468,6 +475,13 @@ bool ShaderModel3Row(int id) { return id == kHdr || id == kToneMapping; }
 // format while dumping is off
 bool Greyed(int id) {
     if (id == kHdrOutput) return !g_hdr_display;
+#ifndef _WIN32
+    // GameMode not installed, or the launcher's
+    if (id == kGameMode) {
+        platform::GameMode m = platform::GameModeState();
+        return m == platform::GameMode::Missing || m == platform::GameMode::Launcher;
+    }
+#endif
     if (id == kDumpFormat) return !Get().dump_textures;
     return ShaderModel3Row(id) && Get().shader_model < 3;
 }
@@ -491,6 +505,9 @@ bool* ToggleFlag(Settings& s, int id) {
         case kGyroAiming: return &s.gyro.enabled;
         case kTextureReplacement: return &s.custom_textures;
         case kTextureDumping: return &s.dump_textures;
+#ifndef _WIN32
+        case kGameMode: return &s.gamemode;
+#endif
         default: return nullptr;
     }
 }
@@ -826,10 +843,19 @@ std::string RowText(int id, int step, Settings& s = Get()) {
     // shader model 3.0 features, off at 1.1
     if (ShaderModel3Row(id) && s.shader_model < 3) return "OFF";
     if (id == kHdrOutput && !g_hdr_display) return "NOT SUPPORTED";
+#ifndef _WIN32
+    if (id == kGameMode && platform::GameModeState() == platform::GameMode::Missing) return "NOT INSTALLED";
+    if (id == kGameMode && platform::GameModeState() == platform::GameMode::Launcher) return "ON (BY LAUNCHER)";
+#endif
     char text[64] = "";
     if (bool* on = ToggleFlag(s, id)) {
         Flip(*on, step);
         std::snprintf(text, sizeof(text), "%s", OnOff(*on));
+#ifndef _WIN32
+        // the daemon did not take it; tried again when switched off and on
+        if (id == kGameMode && *on && !step && platform::GameModeState() == platform::GameMode::Failed)
+            std::snprintf(text, sizeof(text), "%s (FAILED)", OnOff(true));
+#endif
     } else if (!StepDisplayRow(id, step, s, text) && !StepGraphicsRow(id, step, s, text)) {
         StepGeneralRow(id, step, s, text);
     }

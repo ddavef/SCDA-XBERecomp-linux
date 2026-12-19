@@ -155,6 +155,7 @@ Recomp Settings can be adjusted in the in-game options menu while the game is ru
 ### General
 - **Skip Intro** - Skips the intro logos.
 - **Pause On Focus Loss** - Pauses the game and its sound while the window is in the background or minimized.
+- **GameMode** (Linux) - Turns on [Feral GameMode](https://github.com/FeralInteractive/gamemode) while the game runs, if it is installed. When a launcher already starts the game with `gamemoderun`, such as Lutris, the option shows that and leaves it on.
 - **Co-op Support** - Co-op can be played online by directly connecting to a friend's IP address, over LAN, or in split-screen.
 - **Co-op Tick Rate** - Raises the co-op update rate, which is capped at 22 Hz in the original game, up to 142 Hz. Both players must use the same value.
 - **Co-op Min Input Delay** - Lowers the minimum input delay in co-op from the original 50 ms down to 0 ms. Both players must use the same value.

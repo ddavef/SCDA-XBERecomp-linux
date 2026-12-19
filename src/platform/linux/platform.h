@@ -25,4 +25,10 @@ void HandleInputEvent(const SDL_Event& e);
 // main thread (splash.cpp): an event of a window other than the game's, the boot splash's
 void SplashEvent(const SDL_Event& e);
 
+// Feral GameMode (gamemode.cpp), asked for while app::Settings::gamemode is on: Missing without GameMode installed,
+// Launcher when gamemoderun started the game with it on already, Failed when the daemon did not take this process
+enum class GameMode { Off, On, Missing, Launcher, Failed };
+void StartGameMode();  // once at launch, after the settings load
+GameMode GameModeState();  // any thread
+
 }  // namespace platform

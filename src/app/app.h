@@ -93,6 +93,9 @@ struct Settings {
     float aim_vertical_sensitivity = 1.0f;
     bool skip_intros = false;        // logos video and rating screen at boot
     bool pause_on_focus_loss = true;  // the game and its sound stop while the window is in the background
+#ifndef _WIN32
+    bool gamemode = false;  // Feral GameMode asked for (src/platform/linux/gamemode.cpp)
+#endif
     std::string language = "auto";   // "auto" (the Windows display language) or one of kLanguages
     uint32_t audio_output = 0;       // audio::kOutputAuto, kOutputStereo, kOutputSurround or kOutputMono
     uint32_t coop_tick_rate = 60;          // co-op step frequency, Hz; 0 is the game's 22
