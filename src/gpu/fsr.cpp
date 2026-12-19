@@ -1,5 +1,6 @@
 #include "gpu/fsr.h"
 
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -9,13 +10,19 @@
 #include <windows.h>
 
 #include <d3d12.h>
+#endif
 
 #include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <utility>
 
+#ifdef _WIN32
 #include <api/include/dx12/ffx_api_dx12.h>
+#else
+// Linux: Vulkan's backend alone
+#include <api/include/ffx_api.h>
+#endif
 #include <upscalers/include/ffx_upscale.h>
 
 #include "app/app.h"
@@ -64,6 +71,7 @@ void LogVersion(ffxContext* ctx, const char* what) {
 }
 
 // the backend a context is made on: Direct3D 12's device or Vulkan's
+#ifdef _WIN32
 struct Backend {
     ffxCreateBackendDX12Desc dx12{};
 
@@ -74,6 +82,11 @@ struct Backend {
         return &dx12.header;
     }
 };
+#else
+struct Backend {
+    ffxApiHeader* Header() { return vulkan::Backend(); }
+};
+#endif
 
 void Destroy(ffxContext& ctx) {
     if (ctx) ffxDestroyContext(&ctx, nullptr);
@@ -119,10 +132,14 @@ void Tick(uint64_t index) {
 
 // uav: written by FSR, a storage image on Vulkan
 FfxApiResource Resource(const Image& i, uint32_t state, bool uav = false) {
+#ifdef _WIN32
     if (g_vulkan) return vulkan::Resource(i, state, uav);
     FfxApiResource r = ffxApiGetResourceDX12(i.res, state);
     if (i.format) r.description.format = ffxApiGetSurfaceFormatDX12(DXGI_FORMAT(i.format));
     return r;
+#else
+    return vulkan::Resource(i, state, uav);
+#endif
 }
 
 void Probe() {

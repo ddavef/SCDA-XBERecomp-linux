@@ -1,28 +1,12 @@
 // TEMPORARY: what the Linux build does not have yet, as do-nothing stand-ins so the executable links and the game
 // runs. Each block goes as its part is ported:
-//   AMD FSR 3 (never ready)             -> src/gpu/fsr.cpp and the FidelityFX SDK's Vulkan backend
 //   texture dumps and replacements      -> src/gpu/texturedumper.cpp without WIC
 //   the boot splash                     -> src/app/splash.cpp on an SDL window
 #include <memory>
 #include <string>
 
 #include "app/app.h"
-#include "gpu/fsr.h"
 #include "gpu/texturedumper.h"
-
-// AMD FSR 3: never ready, so the renderer keeps to its own upscaling
-namespace fsr {
-void Load() {}
-void SetDevice(ID3D12Device*) {}
-void SetDevice(VkDevice_T*, VkPhysicalDevice_T*, void*) {}
-bool OnVulkan() { return true; }
-void Shutdown() {}
-bool Upscaling() { return false; }
-Status UpscalingStatus() { return Status::NotSupported; }
-const char* StatusNote(Status) { return "not ported to Linux yet"; }
-bool Upscale(ID3D12GraphicsCommandList*, const Frame&) { return false; }
-bool Upscale(VkCommandBuffer_T*, const Frame&) { return false; }
-}  // namespace fsr
 
 // texture dumps and replacements: none
 namespace gpu::texturedumper {

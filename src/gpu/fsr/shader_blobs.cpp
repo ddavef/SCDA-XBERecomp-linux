@@ -1,5 +1,6 @@
 // FSR's compute shaders, compiled from AMD's HLSL in FSR\shaders beside the exe the first time a context wants
 // one, as AMD's own build compiles them; the DXIL, or on Vulkan the SPIR-V, is kept in shadercache\fsr.bin
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -12,6 +13,9 @@
 #include <d3d12shader.h>
 #include <dxcapi.h>
 #include <wrl/client.h>
+#else
+#include "platform/linux/dxc.h"
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -36,7 +40,9 @@
 
 namespace {
 
+#ifdef _WIN32
 using Microsoft::WRL::ComPtr;
+#endif
 
 // a shader file and how to compile it
 struct Pass {
@@ -143,6 +149,7 @@ void Save(uint64_t key, const std::vector<uint8_t>& code) {
     out.write(reinterpret_cast<const char*>(code.data()), std::streamsize(code.size()));
 }
 
+#ifdef _WIN32
 DxcCreateInstanceProc Dxc() {
     static DxcCreateInstanceProc create = [] {
         HMODULE m = LoadLibraryW(L"dxcompiler.dll");
@@ -156,6 +163,7 @@ IDxcUtils* Utils() {
     if (!utils && Dxc()) Dxc()(CLSID_DxcUtils, IID_PPV_ARGS(&utils));
     return utils.Get();
 }
+#endif
 
 // AMD's command line for the pass
 std::vector<std::wstring> Arguments(const Pass& p) {
@@ -186,6 +194,7 @@ std::vector<std::wstring> Arguments(const Pass& p) {
     return args;
 }
 
+#ifdef _WIN32
 bool Compile(const Pass& p, const std::vector<std::wstring>& args, std::vector<uint8_t>& code) {
     ComPtr<IDxcCompiler3> compiler;
     ComPtr<IDxcIncludeHandler> includes;
@@ -251,6 +260,28 @@ bool ListDxilBindings(Blob& b) {
     }
     return true;
 }
+#else
+// Linux: libdxcompiler.so beside the executable or the system's, AMD's includes found from the file's folder
+bool Compile(const Pass& p, const std::vector<std::wstring>& args, std::vector<uint8_t>& code) {
+    std::ifstream in(std::filesystem::path(args[0]), std::ios::binary);
+    if (!in) {
+        LOGE("FSR: %ls is missing", args[0].c_str());
+        return false;
+    }
+    std::string src((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::vector<const wchar_t*> argv;
+    for (const std::wstring& a : args) argv.push_back(a.c_str());
+    std::string errors;
+    if (!platform::DxcCompile(src, argv, code, errors, true)) {
+        LOGE("FSR: %ls failed: %s", p.file, errors.c_str());
+        return false;
+    }
+    return true;
+}
+
+// DXIL is Direct3D 12's, which Linux has none of
+bool ListDxilBindings(Blob&) { return false; }
+#endif
 
 // SPIR-V's instructions and words the bindings are read from
 constexpr uint32_t kSpirvMagic = 0x07230203;

@@ -109,6 +109,14 @@ set(FFX_DEFINES FFX_BACKEND_DX12 FFX_UPSCALER NOMINMAX)
 file(GLOB_RECURSE FFX_SOURCES CONFIGURE_DEPENDS ${FFX_DIR}/*.cpp)
 # upscaling alone: the SDK's frame generation stays out of the build
 list(FILTER FFX_SOURCES EXCLUDE REGEX "/framegeneration/")
+if(NOT WIN32)
+    # Linux: the Vulkan backend alone, the rest of the SDK built for it too, with what it takes from Microsoft's C
+    # library (src/platform/linux/ffx_compat.h) ahead of each file
+    list(FILTER FFX_SOURCES EXCLUDE REGEX "/backend/dx12/")
+    set(FFX_DEFINES FFX_BACKEND_VK FFX_UPSCALER)
+    # SHELL: as one, so CMake does not merge it with the files' other -include
+    set(FFX_COMPAT "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/linux/ffx_compat.h")
+endif()
 add_library(fidelityfx STATIC ${FFX_SOURCES})
 target_include_directories(fidelityfx PRIVATE ${FFX_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/fsr
     ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -118,8 +126,10 @@ target_compile_definitions(fidelityfx PRIVATE FFX_UPSCALER NOMINMAX UNICODE _UNI
 target_compile_options(fidelityfx PRIVATE -w -include ${FFX_DIR}/api/internal/ffx_util.h)
 target_link_libraries(fidelityfx PRIVATE Vulkan::Headers)
 if(NOT WIN32)
-    # the Direct3D 12 half does not build here
-    set_target_properties(fidelityfx PROPERTIES EXCLUDE_FROM_ALL TRUE)
+    target_compile_options(fidelityfx BEFORE PRIVATE ${FFX_COMPAT})
+    # the upscaler's provider id is written with Microsoft's ui64 suffix
+    set_property(SOURCE ${FFX_DIR}/upscalers/fsr3/internal/ffx_provider_fsr3upscale.cpp APPEND PROPERTY
+        COMPILE_OPTIONS -fms-extensions)
 endif()
 # Direct3D 12's and Vulkan's backends in one build: the Vulkan sources call Vulkan by name through vulkan_api, and
 # each backend's API entry points carry its name, src/gpu/fsr/backends.cpp picking between them
@@ -127,6 +137,11 @@ set(FFX_VK_SOURCES ${FFX_SOURCES})
 list(FILTER FFX_VK_SOURCES INCLUDE REGEX "/vk/")
 set(FFX_DX12_SOURCES ${FFX_SOURCES})
 list(FILTER FFX_DX12_SOURCES EXCLUDE REGEX "/vk/")
+if(NOT WIN32)
+    # Linux: every source Vulkan's
+    set(FFX_VK_SOURCES ${FFX_SOURCES})
+    set(FFX_DX12_SOURCES)
+endif()
 set_property(SOURCE ${FFX_DX12_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS FFX_BACKEND_DX12)
 set_property(SOURCE ${FFX_VK_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS FFX_BACKEND_VK)
 set_property(SOURCE ${FFX_VK_SOURCES} APPEND PROPERTY COMPILE_OPTIONS
@@ -141,6 +156,11 @@ endforeach()
 file(GLOB FSR_GLUE_SOURCES CONFIGURE_DEPENDS src/gpu/fsr/*.cpp)
 set_source_files_properties(src/gpu/fsr.cpp ${FSR_GLUE_SOURCES} PROPERTIES
     COMPILE_OPTIONS "-isystem;${FFX_DIR};-I${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/fsr" COMPILE_DEFINITIONS "${FFX_DEFINES}")
+if(NOT WIN32)
+    # a source's own options are not merged (nor take SHELL:)
+    set_property(SOURCE src/gpu/fsr.cpp ${FSR_GLUE_SOURCES} APPEND PROPERTY COMPILE_OPTIONS
+        -include ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/linux/ffx_compat.h)
+endif()
 file(GLOB_RECURSE FSR_SHADERS RELATIVE ${FFX_DIR} CONFIGURE_DEPENDS
     ${FFX_DIR}/api/internal/gpu/*
     ${FFX_DIR}/upscalers/fsr3/include/gpu/*
@@ -169,9 +189,8 @@ if(NOT WIN32)
     set(LINUX_LEFT_OUT
         app/cursor app/game_code app/handover app/main app/splash app/system_info
         audio/xaudio2
-        gpu/d3d11 gpu/d3d12 gpu/fsr gpu/texturedumper)
+        gpu/d3d11 gpu/d3d12 gpu/texturedumper)
     set(LINUX_HOST_SOURCES ${HOST_SOURCES})
-    list(FILTER LINUX_HOST_SOURCES EXCLUDE REGEX "/src/gpu/fsr/")
     foreach(file ${LINUX_LEFT_OUT})
         list(REMOVE_ITEM LINUX_HOST_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/${file}.cpp)
     endforeach()
@@ -285,7 +304,8 @@ function(scda_image target xbe config partitions game_dir)
         target_compile_options(${target} PRIVATE -fno-strict-aliasing)
         target_compile_definitions(${target} PRIVATE IMGUI_IMPL_VULKAN_NO_PROTOTYPES)
         target_link_libraries(${target} PRIVATE tomlplusplus::tomlplusplus Vulkan::Headers
-            $<LINK_ONLY:SDL3::SDL3-static> $<LINK_ONLY:opus> ${CMAKE_DL_LIBS} Threads::Threads PkgConfig::WAYLAND_CLIENT)
+            $<LINK_ONLY:SDL3::SDL3-static> $<LINK_ONLY:opus> ${CMAKE_DL_LIBS} Threads::Threads PkgConfig::WAYLAND_CLIENT
+            fidelityfx)
         target_link_options(${target} PRIVATE ${SCDA_EXE_LINKER})
         # a byproduct of the link, so Ninja looks at it again afterwards and relinks the game code when it changed
         add_custom_command(TARGET ${target} POST_BUILD

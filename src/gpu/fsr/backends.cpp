@@ -17,6 +17,19 @@ FfxErrorCode GetResourceSizeFromDescriptionVK(FfxDevice device, const FfxCreateR
 FfxErrorCode GetBackendContextGpuMemoryUsageDX12(FfxDevice device, size_t contexts, uint64_t* bytes);
 FfxErrorCode GetBackendContextGpuMemoryUsageVK(FfxDevice device, size_t contexts, uint64_t* bytes);
 
+#ifndef _WIN32
+// Linux builds Vulkan's backend alone: Direct3D 12's, never asked for, finds no description of its own
+ffxReturnCode_t CreateBackendDX12(const ffxCreateContextDescHeader*, bool&, FfxInterface*, size_t, Allocator&) {
+    return FFX_API_RETURN_OK;
+}
+void* GetDeviceDX12(const ffxApiHeader*) { return nullptr; }
+FfxErrorCode GetResourceSizeFromDescriptionDX12(FfxDevice, const FfxCreateResourceDescription*, uint64_t*,
+                                                uint64_t*) {
+    return FFX_ERROR_INVALID_ARGUMENT;
+}
+FfxErrorCode GetBackendContextGpuMemoryUsageDX12(FfxDevice, size_t, uint64_t*) { return FFX_ERROR_INVALID_ARGUMENT; }
+#endif
+
 ffxReturnCode_t CreateBackend(const ffxCreateContextDescHeader* desc, bool& found, FfxInterface* iface,
                               size_t contexts, Allocator& alloc) {
     if (fsr::OnVulkan()) return CreateBackendVK(desc, found, iface, contexts, alloc);
