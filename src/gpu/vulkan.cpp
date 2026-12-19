@@ -3729,13 +3729,27 @@ void VulkanBackend::Copy(const Surface& src, const Surface& dst, uint32_t count,
 }
 
 #ifndef _WIN32
-// HDR10 output on Linux is not ported yet: the compositor tells it (Wayland's colour management), not DXGI
+// Linux: the compositor tells it (Wayland's colour management, which SDL reads): whether the window's display shows
+// HDR, and its headroom, the peak over the white SDR content is shown at. A PQ swap chain's reference white is 203
+// nits by that protocol, which the compositor shows at its SDR white: SDR white is encoded at 203 nits and the peak as
+// many times over it as the display goes. X11 tells none of it: SDR
 void VulkanBackend::DetectHdr() {
+    constexpr float kPqReferenceNits = 203.0f;
+    auto* window = static_cast<SDL_Window*>(app::Window());
+    SDL_PropertiesID props = window ? SDL_GetWindowProperties(window) : 0;
+    bool hdr = props && SDL_GetBooleanProperty(props, SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN, false);
+    float headroom = props ? SDL_GetFloatProperty(props, SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT, 1.0f) : 1.0f;
+    float peak = hdr ? kPqReferenceNits * headroom : kDefaultPeakNits;
     static bool logged = false;
-    hdr_display_ = false;
-    app::g_hdr_display = false;
-    if (!logged) LOGR("Display HDR: off (HDR10 output is not ported to Linux yet)");
+    if (logged && hdr == hdr_display_ && peak == peak_nits_) return;
     logged = true;
+    hdr_display_ = hdr;
+    paper_nits_ = kPqReferenceNits;
+    peak_nits_ = peak;
+    app::g_hdr_display = hdr;
+    // the nits are the signal's, which the compositor scales onto the display's: its peak is headroom times its white
+    LOGR("Display HDR: %s, peak %.2fx SDR white; HDR10 white %.0f nits, peak %.0f nits", hdr ? "on" : "off", headroom,
+         paper_nits_, peak_nits_);
 }
 #else
 // the output the window's display has: a factory made before Windows HDR was switched no longer tells

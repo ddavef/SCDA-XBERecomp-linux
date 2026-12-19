@@ -22,7 +22,7 @@ Recomp Settings can be adjusted in the in-game options menu while the game is ru
 
 ## Features
 > [!NOTE]
-> On Linux the renderer is Vulkan, and HDR Output is not available yet.
+> On Linux the renderer is Vulkan, and HDR Output needs a Wayland desktop with HDR turned on, such as KDE Plasma.
 
 ### Display
 - **Monitor** - Picks the monitor the game shows on, for Fullscreen and Borderless (and where Windowed opens). Lists every connected monitor by its Windows number and desktop resolution.
