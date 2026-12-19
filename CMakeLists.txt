@@ -1,7 +1,10 @@
 # Splinter Cell: Double Agent (original Xbox), statically recompiled
 
 cmake_minimum_required(VERSION 3.25)
-project(scda LANGUAGES C CXX RC)
+project(scda LANGUAGES C CXX)
+if(WIN32)
+    enable_language(RC)
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -32,12 +35,14 @@ FetchContent_Declare(opus GIT_REPOSITORY https://github.com/xiph/opus.git GIT_TA
 # the Vulkan renderer loads vulkan-1.dll at run time: the headers alone
 FetchContent_Declare(vulkan_headers GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git GIT_TAG v1.4.304
     GIT_SHALLOW TRUE)
-# DXC as Microsoft releases it: DXIL for FSR and SPIR-V for Vulkan, which the Windows SDK's build leaves out
-FetchContent_Declare(dxc
-    URL https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.8.2505.1/dxc_2025_07_14.zip
-    URL_HASH SHA256=9ad895a6b039e3a8f8c22a1009f866800b840a74b50db9218d13319e215ea8a4
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
-FetchContent_MakeAvailable(zydis tomlplusplus imgui SDL3 opus vulkan_headers dxc)
+FetchContent_MakeAvailable(zydis tomlplusplus imgui SDL3 opus vulkan_headers)
+if(WIN32)
+    FetchContent_Declare(dxc
+        URL https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.8.2505.1/dxc_2025_07_14.zip
+        URL_HASH SHA256=9ad895a6b039e3a8f8c22a1009f866800b840a74b50db9218d13319e215ea8a4
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+    FetchContent_MakeAvailable(dxc)
+endif()  # elsewhere the system's libdxcompiler
 
 file(GLOB RECOMP_CONFIGS CONFIGURE_DEPENDS config/*.toml)
 
@@ -45,12 +50,15 @@ file(GLOB RECOMP_CONFIGS CONFIGURE_DEPENDS config/*.toml)
 # recompiler, clang and lld from the toolchain building this, the configs and the headers the generated code includes
 set(COMPILER_DIR ${CMAKE_BINARY_DIR}/compiler)
 get_filename_component(LLVM_BIN ${CMAKE_CXX_COMPILER} DIRECTORY)
+if(WIN32)
+    set(COMPILER_TOOLS ${LLVM_BIN}/clang.exe ${LLVM_BIN}/lld-link.exe)
+endif()  # elsewhere the first start build is not ported yet: no tools beside the executable
 file(GLOB COMPILER_HEADERS CONFIGURE_DEPENDS src/cpu/x86_ops.h src/cpu/x86_context.h)
 file(GLOB FREESTANDING_HEADERS CONFIGURE_DEPENDS src/cpu/freestanding/*)
 add_custom_target(compiler_files ALL
     COMMAND ${CMAKE_COMMAND} -E make_directory ${COMPILER_DIR}/config ${COMPILER_DIR}/include/cpu
             ${COMPILER_DIR}/include/freestanding
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${LLVM_BIN}/clang.exe ${LLVM_BIN}/lld-link.exe
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${COMPILER_TOOLS}
             ${CMAKE_CURRENT_SOURCE_DIR}/tools/LLVM-LICENSE.txt ${COMPILER_DIR}
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${RECOMP_CONFIGS} ${COMPILER_DIR}/config
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${COMPILER_HEADERS} ${COMPILER_DIR}/include/cpu
@@ -90,6 +98,10 @@ target_compile_definitions(fidelityfx PRIVATE FFX_UPSCALER NOMINMAX UNICODE _UNI
 # ffx_message.cpp uses FFX_UNUSED without including the header that defines it
 target_compile_options(fidelityfx PRIVATE -w -include ${FFX_DIR}/api/internal/ffx_util.h)
 target_link_libraries(fidelityfx PRIVATE Vulkan::Headers)
+if(NOT WIN32)
+    # the Direct3D 12 half does not build here
+    set_target_properties(fidelityfx PROPERTIES EXCLUDE_FROM_ALL TRUE)
+endif()
 # Direct3D 12's and Vulkan's backends in one build: the Vulkan sources call Vulkan by name through vulkan_api, and
 # each backend's API entry points carry its name, src/gpu/fsr/backends.cpp picking between them
 set(FFX_VK_SOURCES ${FFX_SOURCES})
@@ -120,7 +132,7 @@ endforeach()
 configure_file(${FFX_DIR}/license.txt ${CMAKE_BINARY_DIR}/FSR/license.txt COPYONLY)
 
 # the shader compiler for FSR and Vulkan, dxcompiler.dll and dxil.dll: the release's unless SCDA_DXC_DIR says
-if(NOT SCDA_DXC_DIR)
+if(NOT SCDA_DXC_DIR AND WIN32)
     set(SCDA_DXC_DIR ${dxc_SOURCE_DIR}/bin/x64)
 endif()
 
@@ -154,18 +166,28 @@ function(scda_image target xbe config partitions game_dir)
     foreach(i RANGE ${last})
         list(APPEND GEN_SOURCES ${GEN}/x86_recomp.${i}.cpp)
     endforeach()
+    set(import_lib)
+    set(import_lib_command)
+    if(WIN32)
+        set(import_lib ${GEN}/code.lib)
+        set(import_lib_command COMMAND ${LLVM_BIN}/lld-link.exe /lib /machine:x64 /def:${GEN}/imports.def
+            /out:${GEN}/code.lib)
+    endif()
     add_custom_command(
         OUTPUT ${GEN}/codegen.stamp
         BYPRODUCTS ${GEN_SOURCES} ${GEN}/x86_recomp_shared.h ${GEN}/image_symbols.h ${GEN}/exports.def
-                   ${GEN}/imports.def ${GEN}/code.lib
+                   ${GEN}/imports.def ${import_lib}
         COMMAND xbe_recomp config/${config}
-        COMMAND ${LLVM_BIN}/lld-link.exe /lib /machine:x64 /def:${GEN}/imports.def /out:${GEN}/code.lib
+        ${import_lib_command}
         COMMAND ${CMAKE_COMMAND} -E touch ${GEN}/codegen.stamp
         DEPENDS xbe_recomp ${RECOMP_CONFIGS} ${CMAKE_CURRENT_SOURCE_DIR}/assets/${xbe}
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
         COMMENT "Recompiling ${xbe}"
         VERBATIM)
     add_custom_target(recompile_${target} DEPENDS ${GEN}/codegen.stamp)
+    if(NOT WIN32)
+        return()
+    endif()
     file(GLOB GAME_SOURCES CONFIGURE_DEPENDS src/${game_dir}/*.cpp)
     # the xbe's SHA-1: the executable checks the game it finds is the release it was made from
     set(xbe_file ${CMAKE_CURRENT_SOURCE_DIR}/assets/${xbe})
