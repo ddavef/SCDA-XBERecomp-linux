@@ -13,7 +13,7 @@
 #endif
 
 #include "app/app.h"
-#include "audio/output.h"
+#include "audio/audio.h"
 #include "core/input.h"
 #include "core/log.h"
 #include "kernel/kernel.h"
