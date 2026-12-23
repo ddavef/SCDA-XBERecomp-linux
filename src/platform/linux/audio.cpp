@@ -1,5 +1,6 @@
-// Mixer output through an SDL audio stream, in place of src/audio/xaudio2.cpp: the same 10 ms buffers, queue depth and
-// fold to stereo; the stream converts to whatever the device (PipeWire, PulseAudio) takes
+// Mixer output through an SDL audio stream, in place of the SDK's audio/xaudio2.cpp: 10 ms buffers, a queue that
+// grows when it runs dry, and the same fold to stereo; the stream converts to whatever the device (PipeWire,
+// PulseAudio) takes
 #include <SDL3/SDL.h>
 
 #include <atomic>
@@ -8,12 +9,15 @@
 #include <thread>
 #include <vector>
 
-#include "audio/output.h"
+#include "audio/audio.h"
 #include "core/log.h"
 
 namespace audio {
 
 namespace {
+
+// channel order of the frames the mixer renders
+enum Speaker : uint32_t { FrontLeft, FrontRight, Centre, Sub, BackLeft, BackRight };
 
 // the console's stereo downmix in the DOLBY image: centre and back pair at -3 dB, no sub
 constexpr float kCentreFold = 0.707f;

@@ -68,7 +68,12 @@ endif()
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/../XboxXBE-Recomp/cmake/XbeRecomp.cmake)
     set(SDK ${CMAKE_CURRENT_SOURCE_DIR}/../XboxXBE-Recomp)
 else()
-    FetchContent_Declare(xbe_sdk GIT_REPOSITORY https://github.com/TGP482/XboxXBE-Recomp.git GIT_TAG main)
+    set(SDK_TAG main)
+    if(NOT WIN32)
+        # one commit, so a release builds the same again; moved on with each merge from upstream
+        set(SDK_TAG d4a5888bc7b7de766019f43bec51f33aaa073f03)
+    endif()
+    FetchContent_Declare(xbe_sdk GIT_REPOSITORY https://github.com/TGP482/XboxXBE-Recomp.git GIT_TAG ${SDK_TAG})
     FetchContent_MakeAvailable(xbe_sdk)
     set(SDK ${xbe_sdk_SOURCE_DIR})
 endif()
@@ -202,12 +207,15 @@ if(NOT WIN32)
     # cursor, splash, relaunch handover, first start and system details src/platform/linux has its own of)
     set(LINUX_LEFT_OUT
         app/cursor app/game_code app/handover app/main app/splash app/system_info
-        audio/xaudio2
         gpu/d3d11 gpu/d3d12)
     set(LINUX_HOST_SOURCES ${HOST_SOURCES})
     foreach(file ${LINUX_LEFT_OUT})
         list(REMOVE_ITEM LINUX_HOST_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/${file}.cpp)
     endforeach()
+    # the SDK's sound plays through src/platform/linux/audio.cpp
+    list(REMOVE_ITEM LINUX_HOST_SOURCES ${SDK}/runtime/audio/xaudio2.cpp)
+    set_source_files_properties(${SDK}/runtime/xdk/sound_capture.cpp PROPERTIES COMPILE_OPTIONS
+        "-include;${CMAKE_CURRENT_SOURCE_DIR}/src/platform/linux/sdk_compat.h")
     file(GLOB LINUX_PLATFORM_SOURCES CONFIGURE_DEPENDS src/platform/linux/*.cpp)
     list(APPEND LINUX_HOST_SOURCES ${LINUX_PLATFORM_SOURCES})
     # ImGui's SDL3 backend predates SDL 3.2's names (SDL_TRUE); SDL maps them for it alone
@@ -312,7 +320,8 @@ function(scda_image target xbe config partitions game_dir)
             ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlrenderer3.cpp)
         add_dependencies(${target} recompile_${target} build_info compiler_files)
         set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON)
-        target_include_directories(${target} PRIVATE src ${GEN})
+        # src first: the SDK's sound builds against this kernel
+        target_include_directories(${target} PRIVATE src ${GEN} ${SDK}/runtime)
         target_include_directories(${target} SYSTEM PRIVATE ${imgui_SOURCE_DIR} ${sdl3_SOURCE_DIR}/include
             ${DXGI_FORMAT_INCLUDE} ${WAYLAND_GEN} ${dxc_SOURCE_DIR}/include)
         target_compile_options(${target} PRIVATE -fno-strict-aliasing)
