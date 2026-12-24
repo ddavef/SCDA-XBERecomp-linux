@@ -12,6 +12,7 @@
 
 #include "app/app.h"
 #include "core/log.h"
+#include "gpu/capture.h"
 #include "gpu/pipeline_cache.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
@@ -814,17 +815,8 @@ uint64_t ShaderStore::Check(uint64_t hash) {
 }
 
 void StartCapture(CaptureLog& cap) {
-    char stamp[32];
-#ifdef _WIN32
-    SYSTEMTIME tm;
-    GetLocalTime(&tm);
-    snprintf(stamp, sizeof(stamp), "%02u%02u%02u", tm.wHour, tm.wMinute, tm.wSecond);
-#else
-    std::time_t now = std::time(nullptr);
-    std::strftime(stamp, sizeof(stamp), "%H%M%S", std::localtime(&now));
-#endif
     std::error_code ec;
-    cap.dir = app::ExeDir() / "captures" / stamp;
+    cap.dir = CaptureFolder();
     std::filesystem::create_directories(cap.dir, ec);
     cap.file = _wfopen((cap.dir / "frame.txt").c_str(), L"w");
     cap.i = cap.rt = 0;
