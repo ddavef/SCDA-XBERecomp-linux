@@ -71,7 +71,7 @@ else()
     set(SDK_TAG main)
     if(NOT WIN32)
         # one commit, so a release builds the same again; moved on with each merge from upstream
-        set(SDK_TAG d4a5888bc7b7de766019f43bec51f33aaa073f03)
+        set(SDK_TAG 61add02d5683427087d4a21f3a039d8c2e8f64f7)
     endif()
     FetchContent_Declare(xbe_sdk GIT_REPOSITORY https://github.com/TGP482/XboxXBE-Recomp.git GIT_TAG ${SDK_TAG})
     FetchContent_MakeAvailable(xbe_sdk)
@@ -217,8 +217,8 @@ if(NOT WIN32)
     endforeach()
     # the SDK's sound plays through src/platform/linux/audio.cpp
     list(REMOVE_ITEM LINUX_HOST_SOURCES ${SDK}/runtime/audio/xaudio2.cpp)
-    set_source_files_properties(${SDK}/runtime/xdk/sound_capture.cpp PROPERTIES COMPILE_OPTIONS
-        "-include;${CMAKE_CURRENT_SOURCE_DIR}/src/platform/linux/sdk_compat.h")
+    set_source_files_properties(${SDK}/runtime/xdk/dsound.cpp ${SDK}/runtime/xdk/sound_capture.cpp PROPERTIES
+        COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/src/platform/linux/sdk_compat.h")
     file(GLOB LINUX_PLATFORM_SOURCES CONFIGURE_DEPENDS src/platform/linux/*.cpp)
     list(APPEND LINUX_HOST_SOURCES ${LINUX_PLATFORM_SOURCES})
     # ImGui's SDL3 backend predates SDL 3.2's names (SDL_TRUE); SDL maps them for it alone

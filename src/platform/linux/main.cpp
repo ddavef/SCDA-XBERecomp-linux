@@ -28,6 +28,7 @@
 #include "image_symbols.h"
 #include "kernel/kernel.h"
 #include "platform/linux/platform.h"
+#include "xdk/sound_capture.h"
 
 namespace {
 
@@ -347,6 +348,7 @@ int main(int argc, char** argv) {
     }
 
     RunEvents();
+    if (dsound::g_capture) dsound::g_toggle_capture();
     gpu::SavePipelineCache();
     logx::Flush();
     kernel::Shutdown(0);

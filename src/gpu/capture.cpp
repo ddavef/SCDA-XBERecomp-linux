@@ -1,4 +1,5 @@
 // what the SDK's sound capture asks of its renderer side
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -6,6 +7,9 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <ctime>
+#endif
 
 #include "app/app.h"
 #include "gpu/capture.h"
@@ -14,10 +18,16 @@
 namespace gpu {
 
 std::filesystem::path CaptureFolder(const std::string& prefix) {
+#ifdef _WIN32
     SYSTEMTIME t;
     GetLocalTime(&t);
     char stamp[32];
     std::snprintf(stamp, sizeof(stamp), "%02u%02u%02u", t.wHour, t.wMinute, t.wSecond);
+#else
+    std::time_t now = std::time(nullptr);
+    char stamp[32];
+    std::strftime(stamp, sizeof(stamp), "%H%M%S", std::localtime(&now));
+#endif
     return app::ExeDir() / "captures" / (prefix + stamp);
 }
 

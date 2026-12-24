@@ -1,6 +1,6 @@
 #pragma once
-// What the SDK's sound capture (runtime/xdk/sound_capture.cpp) takes from Microsoft's C library, forced into it
-// (CMakeLists.txt): paths are narrow here, the modes stay wide
+// What the SDK's sound and its capture (runtime/xdk/dsound.cpp, sound_capture.cpp) take from Microsoft's C library,
+// forced into them (CMakeLists.txt): paths are narrow here, the modes stay wide
 #include <cstdio>
 
 inline std::FILE* _wfopen(const char* path, const wchar_t* mode) {

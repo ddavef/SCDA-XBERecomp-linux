@@ -21,6 +21,7 @@
 #include "gpu/backend.h"
 #include "kernel/kernel.h"
 #include "platform/linux/platform.h"
+#include "xdk/sound_capture.h"
 
 namespace {
 
@@ -193,6 +194,7 @@ void OnKey(const SDL_KeyboardEvent& k) {
     }
     if (HostKey(vk, k.repeat, (k.mod & SDL_KMOD_ALT) != 0)) return;
     if (vk == VK_F3) DumpThreads();
+    if (vk == VK_F4 && !k.repeat && !(k.mod & SDL_KMOD_ALT)) dsound::g_toggle_capture();
     if (vk == VK_ESCAPE && app::MenuOpen() && !app::Capturing()) app::ToggleMenu();
     else if (vk == VK_ESCAPE && app::ConsoleOpen()) app::ToggleConsole();
     if (input::ConsoleKey(vk) && !app::MenuOpen() && !k.repeat) app::ToggleConsole();
